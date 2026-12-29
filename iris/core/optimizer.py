@@ -1,20 +1,25 @@
 """
-IRIS — Multi-Objective Orchestration Optimizer
-Implements the formal multi-objective problem over orchestration configuration space X:
+IRIS — Multi-Objective Orchestration Optimizer (Corrected Discrete NSGA-II)
+
+Formal multi-objective problem over ALL 8 orchestration dimensions:
+    x = (A, T, M_tier, C_comm, U_tools, R_budget, V_verif, Z_stop) in X
 
     Maximize F(x) = [Q(x), S(x), R(x)]   (quality, task success, reliability/recovery)
-    Minimize G(x) = [C(x), L(x), M(x)]   (cost, latency, communication overhead)
+    Minimize G(x) = [C(x), L(x), M(x)]   (normalized cost, latency, communication)
 
-where x = (A, T, M_tier, C_comm, U, R_res, V, Z) is the 8-tuple orchestration action.
-
-Includes:
-  - Feasible candidate generator spanning agent teams, topologies, model tiers,
-    communication pruning, verification strategies, and stopping policies
-  - Experience-calibrated surrogate objective estimator (kernel-weighted kNN with
-    outcome utility and uncertainty-aware adaptation)
-  - True NSGA-II non-dominated sorting + crowding distance selector
-  - Weighted scalarization selector
-  - Pareto-front metrics: Hypervolume (HV), Inverted Generational Distance (IGD)
+Key scientific corrections:
+  1. All 8 documented decision variables are explicitly encoded in CandidateConfig.
+  2. Genuine discrete NSGA-II: initializes a random feasible population (does NOT
+     pre-evaluate the entire space), applies binary tournament selection, uniform
+     crossover, valid discrete mutation, feasibility repair, duplicate prevention,
+     elitist (P + Q) non-dominated sorting + crowding distance, and maintains a
+     monotonic external Pareto archive.
+  3. Consistent ObjectiveNormalizer fitted strictly on TRAIN observations prevents
+     mixing raw USD/seconds with normalized [0, 1] priors.
+  4. Analytical priors are explicitly separated from empirical calibration;
+     reliability R(x) is also calibrated from historical verification/error traces.
+  5. Explicit separation of 6D full-space Pareto/HV vs 3D projected [1-Q, C, L] HV,
+     with Monte-Carlo standard error estimates and documented reference points.
 """
 from __future__ import annotations
 
@@ -25,40 +30,86 @@ from typing import Any
 import numpy as np
 
 from iris.core.orchestration import (
-    AgentComposition,
     CommunicationMode,
-    CommunicationPolicy,
-    ModelAllocation,
-    ModelTier,
-    OrchestrationAction,
-    ResourceAllocation,
     StoppingMode,
-    StoppingPolicy,
-    TopologyConfig,
     TopologyType,
-    ToolAllocation,
-    VerificationPolicy,
     VerificationStrategy,
 )
 from iris.core.task_encoder import TaskFeatures
 
 
+# ─── Normalization (Fitted on TRAIN Only) ────────────────────────────────────
+
+@dataclass
+class ObjectiveNormalizer:
+    """
+    Stores objective scaling parameters fitted strictly on TRAIN observations.
+    Never fit on validation, test, or OOD splits.
+    """
+    cost_max_usd: float = 0.15
+    latency_max_s: float = 45.0
+    messages_max: float = 45.0
+    fitted_on_split: str = "default_prior"
+    n_train_samples: int = 0
+
+    def normalize_cost(self, cost_usd: float) -> float:
+        return float(np.clip(cost_usd / max(self.cost_max_usd, 1e-9), 0.0, 1.0))
+
+    def normalize_latency(self, latency_s: float) -> float:
+        return float(np.clip(latency_s / max(self.latency_max_s, 1e-9), 0.0, 1.0))
+
+    def normalize_messages(self, messages: float) -> float:
+        return float(np.clip(messages / max(self.messages_max, 1e-9), 0.0, 1.0))
+
+    @classmethod
+    def fit_from_traces(cls, traces: list[Any], split_label: str = "train") -> "ObjectiveNormalizer":
+        """Fit normalization upper bounds using the 98th percentile of TRAIN traces."""
+        if not traces:
+            return cls(fitted_on_split=split_label, n_train_samples=0)
+        costs = [float(getattr(t, "cost_usd", 0.0)) for t in traces if float(getattr(t, "cost_usd", 0.0)) > 0]
+        lats = [float(getattr(t, "latency_seconds", 0.0)) for t in traces if float(getattr(t, "latency_seconds", 0.0)) > 0]
+        msgs = [float(getattr(t, "total_messages", 0.0)) for t in traces]
+        c_max = max(0.05, float(np.percentile(costs, 98)) * 1.15) if costs else 0.15
+        l_max = max(10.0, float(np.percentile(lats, 98)) * 1.15) if lats else 45.0
+        m_max = max(10.0, float(np.percentile(msgs, 98)) * 1.15) if msgs else 45.0
+        return cls(
+            cost_max_usd=round(c_max, 6),
+            latency_max_s=round(l_max, 3),
+            messages_max=round(m_max, 2),
+            fitted_on_split=split_label,
+            n_train_samples=len(traces),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cost_max_usd": self.cost_max_usd,
+            "latency_max_s": self.latency_max_s,
+            "messages_max": self.messages_max,
+            "fitted_on_split": self.fitted_on_split,
+            "n_train_samples": self.n_train_samples,
+        }
+
+
+# ─── Objective Vector & Weights ──────────────────────────────────────────────
+
 @dataclass
 class ObjectiveVector:
     """
-    6-dimensional multi-objective evaluation vector for a configuration x.
+    6-dimensional normalized multi-objective vector in [0, 1].
     Maximize: quality, success, reliability
     Minimize: cost, latency, communication
     """
-    quality: float       # Q(x) in [0, 1]  ↑
-    success: float       # S(x) in [0, 1]  ↑
-    reliability: float   # R(x) in [0, 1]  ↑
-    cost: float          # C(x) in [0, 1] normalized  ↓
-    latency: float       # L(x) in [0, 1] normalized  ↓
-    communication: float # M(x) in [0, 1] normalized  ↓
+    quality: float
+    success: float
+    reliability: float
+    cost: float
+    latency: float
+    communication: float
+    uncertainty: float = 0.0
+    n_empirical_support: int = 0
 
-    def as_min_array(self) -> np.ndarray:
-        """Convert to 6D minimization vector [1-Q, 1-S, 1-R, C, L, M]."""
+    def as_min_array_6d(self) -> np.ndarray:
+        """Full 6D minimization vector [1-Q, 1-S, 1-R, C, L, M]."""
         return np.array([
             1.0 - self.quality,
             1.0 - self.success,
@@ -68,8 +119,12 @@ class ObjectiveVector:
             self.communication,
         ], dtype=np.float64)
 
+    def as_min_array(self) -> np.ndarray:
+        """Alias for full 6D minimization vector."""
+        return self.as_min_array_6d()
+
     def as_qcl_min_array(self) -> np.ndarray:
-        """3D minimization vector [1-Q, C, L] for 3D Pareto/HV analysis."""
+        """Projected 3D minimization vector [1-Q, C, L] (clearly separated from 6D)."""
         return np.array([1.0 - self.quality, self.cost, self.latency], dtype=np.float64)
 
     def scalarize(self, weights: ObjectiveWeights) -> float:
@@ -83,7 +138,7 @@ class ObjectiveVector:
             - weights.w_communication * self.communication
         )
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "quality": round(self.quality, 4),
             "success": round(self.success, 4),
@@ -91,6 +146,8 @@ class ObjectiveVector:
             "cost": round(self.cost, 4),
             "latency": round(self.latency, 4),
             "communication": round(self.communication, 4),
+            "uncertainty": round(self.uncertainty, 4),
+            "n_empirical_support": self.n_empirical_support,
         }
 
 
@@ -105,15 +162,23 @@ class ObjectiveWeights:
     w_communication: float = 0.08
 
 
+# ─── 8-Tuple Candidate Representation ────────────────────────────────────────
+
 @dataclass
 class CandidateConfig:
-    """A discrete point x in the orchestration action space X."""
+    """
+    Discrete encoding of all 8 orchestration dimensions:
+      x = (A=roles, T=topology, M=model_profile, C=comm_mode,
+           U=tool_profile, R=budget_fraction, V=verification_strategies, Z=stopping_mode)
+    """
     roles: list[str]
     topology: TopologyType
-    model_profile: str          # "fast" | "balanced" | "strong"
-    comm_mode: CommunicationMode
+    model_profile: str                         # "fast" | "balanced" | "strong"
+    comm_mode: CommunicationMode               # full | static | iris
     verification_strategies: list[VerificationStrategy]
-    stopping_mode: StoppingMode
+    stopping_mode: StoppingMode                # fixed | confidence | iris
+    tool_profile: str = "standard"             # "minimal" | "standard" | "extended"
+    budget_fraction: float = 1.0               # 0.5 | 0.75 | 1.0
     objective: ObjectiveVector | None = None
     rank: int = 0
     crowding_distance: float = 0.0
@@ -126,30 +191,68 @@ class CandidateConfig:
             self.topology.value,
             self.model_profile,
             self.comm_mode.value,
+            self.tool_profile,
+            round(self.budget_fraction, 2),
             tuple(sorted(s.value for s in self.verification_strategies)),
             self.stopping_mode.value,
         )
 
+    def copy(self) -> "CandidateConfig":
+        return CandidateConfig(
+            roles=list(self.roles),
+            topology=self.topology,
+            model_profile=self.model_profile,
+            comm_mode=self.comm_mode,
+            verification_strategies=list(self.verification_strategies),
+            stopping_mode=self.stopping_mode,
+            tool_profile=self.tool_profile,
+            budget_fraction=self.budget_fraction,
+        )
+
+
+@dataclass
+class HypervolumeResult:
+    value: float
+    std_error: float
+    dimension: int
+    method: str
+    n_samples: int
+    ref_point: list[float]
+
 
 @dataclass
 class OptimizationResult:
-    """Full auditable output of an optimization step."""
+    """Full auditable output of an optimization run."""
     selected: CandidateConfig
-    pareto_front: list[CandidateConfig]
-    all_candidates: list[CandidateConfig]
+    pareto_front: list[CandidateConfig]          # 6D non-dominated archive
+    all_candidates: list[CandidateConfig]        # Only actually evaluated candidates
     n_evaluated: int
     n_generations: int
     experience_influence: float
-    hypervolume: float
+    hypervolume: float                           # 3D projected HV (backward compat)
+    hypervolume_6d: float                        # Full 6D HV
+    hypervolume_3d: float                        # Projected 3D [1-Q, C, L] HV
+    hypervolume_3d_se: float                     # Monte-Carlo SE
     mode: str
     convergence_history: list[float] = field(default_factory=list)
+    convergence_history_6d: list[float] = field(default_factory=list)
+    n_duplicates_skipped: int = 0
+    normalizer: dict[str, Any] = field(default_factory=dict)
 
 
-# ─── Pareto Dominance & Metrics ──────────────────────────────────────────────
+# ─── Pareto Dominance, Sorting & Indicators ──────────────────────────────────
 
 def dominates(a: np.ndarray, b: np.ndarray) -> bool:
     """Return True if minimization vector a Pareto-dominates b."""
     return bool(np.all(a <= b) and np.any(a < b))
+
+
+def extract_non_dominated(points: np.ndarray) -> np.ndarray:
+    """Return subset of rows in `points` that are mutually non-dominated (minimization)."""
+    if len(points) == 0:
+        return points
+    fronts = fast_non_dominated_sort(points)
+    return points[fronts[0]] if fronts else points[:1]
 
 
 def fast_non_dominated_sort(points: np.ndarray) -> list[list[int]]:
@@ -217,28 +320,29 @@ def crowding_distance(points: np.ndarray, front_indices: list[int]) -> dict[int,
     return distances
 
 
-def compute_hypervolume(
+def compute_hypervolume_detailed(
     front: np.ndarray,
     ref_point: np.ndarray | None = None,
     n_samples: int = 4000,
     seed: int = 42,
-) -> float:
+) -> HypervolumeResult:
     """
-    Compute hypervolume indicator for a non-dominated minimization front.
-    - Exact sweep for 2D.
-    - Deterministic Monte-Carlo Lebesgue integration inside [0, ref_point] for >=3D.
+    Compute hypervolume indicator for a minimization front with documented method and SE.
+    - 2D: exact sweep-line area
+    - >=3D: deterministic Monte-Carlo Lebesgue integration with binomial SE
     """
     if len(front) == 0:
-        return 0.0
+        d = 0 if front.ndim < 2 else front.shape[1]
+        return HypervolumeResult(0.0, 0.0, d, "empty", 0, [])
+
     d = front.shape[1]
     if ref_point is None:
-        ref_point = np.ones(d, dtype=np.float64) * 1.1
+        ref_point = np.ones(d, dtype=np.float64) * 1.05
 
-    # Filter points strictly inside reference box
     valid_mask = np.all(front < ref_point, axis=1)
     pts = np.clip(front[valid_mask], 0.0, ref_point)
     if len(pts) == 0:
-        return 0.0
+        return HypervolumeResult(0.0, 0.0, d, "exact_2d" if d == 2 else "monte_carlo", n_samples, ref_point.tolist())
 
     if d == 2:
         order = np.argsort(pts[:, 0])
@@ -249,62 +353,89 @@ def compute_hypervolume(
             if y < prev_y:
                 hv += (ref_point[0] - x) * (prev_y - y)
                 prev_y = y
-        return float(hv)
+        return HypervolumeResult(float(hv), 0.0, 2, "exact_2d", 0, ref_point.tolist())
 
     rng = np.random.default_rng(seed)
     box_vol = float(np.prod(ref_point))
     samples = rng.uniform(0.0, ref_point, size=(n_samples, d))
-    # A sample is dominated if there exists a point p <= sample in all dims
     dominated = np.zeros(n_samples, dtype=bool)
     for p in pts:
         dominated |= np.all(p <= samples, axis=1)
-    return float(box_vol * np.mean(dominated))
+    p_hat = float(np.mean(dominated))
+    se = box_vol * math.sqrt(max(p_hat * (1.0 - p_hat), 0.0) / max(n_samples, 1))
+    return HypervolumeResult(
+        value=float(box_vol * p_hat),
+        std_error=float(se),
+        dimension=d,
+        method="monte_carlo",
+        n_samples=n_samples,
+        ref_point=ref_point.tolist(),
+    )
+
+
+def compute_hypervolume(
+    front: np.ndarray,
+    ref_point: np.ndarray | None = None,
+    n_samples: int = 4000,
+    seed: int = 42,
+) -> float:
+    """Backward-compatible helper returning hypervolume scalar value."""
+    return compute_hypervolume_detailed(front, ref_point=ref_point, n_samples=n_samples, seed=seed).value
 
 
 def compute_igd(front: np.ndarray, reference_front: np.ndarray) -> float:
-    """Inverted Generational Distance (lower is better)."""
+    """
+    Inverted Generational Distance (lower is better).
+    Caller must supply an independently constructed reference_front
+    (e.g., union of non-dominated solutions across all compared methods & seeds).
+    """
     if len(front) == 0 or len(reference_front) == 0:
         return float("inf")
-    dists = []
-    for ref in reference_front:
-        d = np.min(np.linalg.norm(front - ref, axis=1))
-        dists.append(d)
+    dists = [float(np.min(np.linalg.norm(front - ref, axis=1))) for ref in reference_front]
     return float(np.mean(dists))
 
 
-# ─── Multi-Objective Optimizer ───────────────────────────────────────────────
+# ─── Discrete NSGA-II Multi-Objective Optimizer ──────────────────────────────
 
 class MultiObjectiveOptimizer:
     """
-    Experience-guided multi-objective optimizer over the IRIS orchestration space.
-    Uses task-state priors calibrated by retrieved historical execution traces.
+    Genuine discrete NSGA-II optimizer over all 8 orchestration dimensions:
+      (A=roles, T=topology, M=model_profile, C=comm_mode,
+       U=tool_profile, R=budget_fraction, V=verification_strategies, Z=stopping_mode).
     """
 
     def __init__(
         self,
         max_agents: int = 6,
         min_agents: int = 1,
-        population_size: int = 16,
-        n_generations: int = 8,
+        population_size: int = 20,
+        n_generations: int = 10,
+        crossover_rate: float = 0.80,
+        mutation_rate: float = 0.30,
         seed: int = 42,
+        normalizer: ObjectiveNormalizer | None = None,
     ):
         self.max_agents = max_agents
         self.min_agents = min_agents
         self.population_size = population_size
         self.n_generations = n_generations
+        self.crossover_rate = crossover_rate
+        self.mutation_rate = mutation_rate
         self.seed = seed
+        self.normalizer = normalizer or ObjectiveNormalizer()
 
-    def generate_candidates(
+    # ── Gene Domains ──────────────────────────────────────────────────────────
+
+    def _gene_domains(
         self,
         features: TaskFeatures,
-        use_dynamic_topology: bool = True,
-        use_comm_control: bool = True,
-        use_resource_optimization: bool = True,
-        use_verification: bool = True,
-        stopping_mode: StoppingMode = StoppingMode.IRIS,
-        comm_mode: CommunicationMode = CommunicationMode.IRIS,
-    ) -> list[CandidateConfig]:
-        """Generate a diverse feasible set of candidate orchestration configurations."""
+        use_dynamic_topology: bool,
+        use_comm_control: bool,
+        use_resource_optimization: bool,
+        use_verification: bool,
+        stopping_mode: StoppingMode,
+        comm_mode: CommunicationMode,
+    ) -> dict[str, list[Any]]:
         primary_role = {
             "math": "verifier",
             "code": "coder",
@@ -323,67 +454,115 @@ class MultiObjectiveOptimizer:
             ["planner", "researcher", "coder", "verifier", "critic"],
             ["planner", "researcher", "coder", "verifier", "summarizer", "critic"],
         ]
-        # Respect min/max agent bounds
         role_sets = [
             list(dict.fromkeys(rs))[: self.max_agents]
             for rs in role_sets
             if self.min_agents <= len(rs) <= self.max_agents
-        ]
-        if not role_sets:
-            role_sets = [["planner"][: self.max_agents]]
-        # Deduplicate
-        unique_role_sets: list[list[str]] = []
-        seen_rs: set[tuple[str, ...]] = set()
+        ] or [["planner"][: self.max_agents]]
+        uniq_rs: list[list[str]] = []
+        seen = set()
         for rs in role_sets:
             key = tuple(rs)
-            if key not in seen_rs:
-                seen_rs.add(key)
-                unique_role_sets.append(rs)
+            if key not in seen:
+                seen.add(key)
+                uniq_rs.append(rs)
 
-        topologies = (
-            [TopologyType.CHAIN, TopologyType.STAR, TopologyType.HIERARCHICAL, TopologyType.MESH]
-            if use_dynamic_topology
-            else [TopologyType.STAR]
-        )
-        model_profiles = (
-            ["fast", "balanced", "strong"]
-            if use_resource_optimization
-            else ["balanced"]
-        )
-        effective_comm = (
-            [CommunicationMode.IRIS, CommunicationMode.STATIC]
-            if use_comm_control
-            else [comm_mode]
-        )
-        verif_sets = (
-            [
-                [VerificationStrategy.SELF_CONSISTENCY],
-                [VerificationStrategy.SELF_CONSISTENCY, VerificationStrategy.CROSS_AGENT],
-                [VerificationStrategy.SELF_CONSISTENCY, VerificationStrategy.CROSS_AGENT, VerificationStrategy.LLM_JUDGE],
-            ]
-            if use_verification
-            else [[]]
-        )
+        return {
+            "roles": uniq_rs,
+            "topology": (
+                [TopologyType.CHAIN, TopologyType.STAR, TopologyType.HIERARCHICAL, TopologyType.MESH]
+                if use_dynamic_topology else [TopologyType.STAR]
+            ),
+            "model_profile": ["fast", "balanced", "strong"] if use_resource_optimization else ["balanced"],
+            "comm_mode": (
+                [CommunicationMode.IRIS, CommunicationMode.STATIC]
+                if use_comm_control else [comm_mode]
+            ),
+            "tool_profile": ["minimal", "standard", "extended"] if use_resource_optimization else ["standard"],
+            "budget_fraction": [0.5, 0.75, 1.0] if use_resource_optimization else [1.0],
+            "verification_strategies": (
+                [
+                    [VerificationStrategy.SELF_CONSISTENCY],
+                    [VerificationStrategy.SELF_CONSISTENCY, VerificationStrategy.CROSS_AGENT],
+                    [VerificationStrategy.SELF_CONSISTENCY, VerificationStrategy.CROSS_AGENT, VerificationStrategy.LLM_JUDGE],
+                ]
+                if use_verification else [[]]
+            ),
+            "stopping_mode": (
+                [StoppingMode.FIXED, StoppingMode.CONFIDENCE, StoppingMode.IRIS]
+                if stopping_mode == StoppingMode.IRIS else [stopping_mode]
+            ),
+        }
 
-        candidates: list[CandidateConfig] = []
-        for rs in unique_role_sets:
-            for topo in topologies:
-                if len(rs) <= 2 and topo in (TopologyType.HIERARCHICAL, TopologyType.MESH):
-                    continue
-                for mp in model_profiles:
-                    for cm in effective_comm:
-                        for vs in verif_sets:
-                            candidates.append(
-                                CandidateConfig(
-                                    roles=rs,
-                                    topology=topo,
-                                    model_profile=mp,
-                                    comm_mode=cm,
-                                    verification_strategies=vs,
-                                    stopping_mode=stopping_mode,
-                                )
-                            )
-        return candidates
+    def _repair(self, cand: CandidateConfig) -> CandidateConfig:
+        """Enforce feasibility constraints on candidate genes."""
+        cand.roles = list(dict.fromkeys(cand.roles))[: self.max_agents]
+        if len(cand.roles) < self.min_agents:
+            cand.roles = ["planner"]
+        if len(cand.roles) <= 2 and cand.topology in (TopologyType.HIERARCHICAL, TopologyType.MESH):
+            cand.topology = TopologyType.STAR
+        return cand
+
+    def _random_candidate(self, rng: np.random.Generator, domains: dict[str, list[Any]]) -> CandidateConfig:
+        cand = CandidateConfig(
+            roles=list(domains["roles"][int(rng.integers(len(domains["roles"])))]),
+            topology=domains["topology"][int(rng.integers(len(domains["topology"])))],
+            model_profile=domains["model_profile"][int(rng.integers(len(domains["model_profile"])))],
+            comm_mode=domains["comm_mode"][int(rng.integers(len(domains["comm_mode"])))],
+            tool_profile=domains["tool_profile"][int(rng.integers(len(domains["tool_profile"])))],
+            budget_fraction=float(domains["budget_fraction"][int(rng.integers(len(domains["budget_fraction"])))]),
+            verification_strategies=list(
+                domains["verification_strategies"][int(rng.integers(len(domains["verification_strategies"])))]
+            ),
+            stopping_mode=domains["stopping_mode"][int(rng.integers(len(domains["stopping_mode"])))],
+        )
+        return self._repair(cand)
+
+    def crossover(self, p1: CandidateConfig, p2: CandidateConfig, rng: np.random.Generator) -> CandidateConfig:
+        """Representation-aware uniform crossover over all 8 orchestration genes."""
+        child = CandidateConfig(
+            roles=list(p1.roles if rng.random() < 0.5 else p2.roles),
+            topology=p1.topology if rng.random() < 0.5 else p2.topology,
+            model_profile=p1.model_profile if rng.random() < 0.5 else p2.model_profile,
+            comm_mode=p1.comm_mode if rng.random() < 0.5 else p2.comm_mode,
+            tool_profile=p1.tool_profile if rng.random() < 0.5 else p2.tool_profile,
+            budget_fraction=p1.budget_fraction if rng.random() < 0.5 else p2.budget_fraction,
+            verification_strategies=list(
+                p1.verification_strategies if rng.random() < 0.5 else p2.verification_strategies
+            ),
+            stopping_mode=p1.stopping_mode if rng.random() < 0.5 else p2.stopping_mode,
+        )
+        return self._repair(child)
+
+    def mutate(self, cand: CandidateConfig, domains: dict[str, list[Any]], rng: np.random.Generator) -> CandidateConfig:
+        """Valid discrete mutation across randomly selected gene positions."""
+        c = cand.copy()
+        gene_keys = list(domains.keys())
+        n_mut = 1 if rng.random() < 0.75 else 2
+        for k in rng.choice(gene_keys, size=min(n_mut, len(gene_keys)), replace=False):
+            opts = domains[k]
+            if len(opts) <= 1:
+                continue
+            val = opts[int(rng.integers(len(opts)))]
+            if k == "roles":
+                c.roles = list(val)
+            elif k == "verification_strategies":
+                c.verification_strategies = list(val)
+            else:
+                setattr(c, k, val)
+        return self._repair(c)
+
+    def _tournament_select(self, pop: list[CandidateConfig], rng: np.random.Generator) -> CandidateConfig:
+        """Binary tournament using NSGA-II crowded-comparison operator."""
+        i, j = rng.integers(len(pop), size=2)
+        a, b = pop[int(i)], pop[int(j)]
+        if a.rank < b.rank:
+            return a
+        if b.rank < a.rank:
+            return b
+        return a if a.crowding_distance >= b.crowding_distance else b
+
+    # ── Objective Estimator (Analytical Prior + Empirical Calibration) ───────
 
     def estimate_objectives(
         self,
@@ -392,14 +571,13 @@ class MultiObjectiveOptimizer:
         experiences: list[Any],
     ) -> ObjectiveVector:
         """
-        Estimate [Q(x), S(x), R(x), C(x), L(x), M(x)] using a calibrated
-        analytical prior blended with empirical evidence from retrieved experiences.
+        Estimate [Q, S, R, C, L, M] using analytical priors explicitly blended
+        with NORMALIZED historical experience observations (including reliability).
         """
         c = features.complexity_estimate
         n = len(cand.roles)
         role_set = set(cand.roles)
 
-        # Role-task match bonus
         match = 0.0
         if features.task_type == "code" and "coder" in role_set:
             match += 0.14
@@ -412,49 +590,53 @@ class MultiObjectiveOptimizer:
         if c > 0.60 and "critic" in role_set:
             match += 0.08
 
-        # Model profile quality & cost factors
-        mp_q = {"fast": -0.07, "balanced": 0.03, "strong": 0.11}[cand.model_profile]
+        mp_q = {"fast": -0.06, "balanced": 0.03, "strong": 0.10}[cand.model_profile]
         mp_cost = {"fast": 0.18, "balanced": 0.42, "strong": 0.78}[cand.model_profile]
         mp_lat = {"fast": 0.18, "balanced": 0.40, "strong": 0.68}[cand.model_profile]
 
-        # Topology factor (quality vs communication)
+        tool_q = {"minimal": -0.03, "standard": 0.00, "extended": 0.04}[cand.tool_profile]
+        tool_cost = {"minimal": -0.02, "standard": 0.00, "extended": 0.05}[cand.tool_profile]
+        tool_lat = {"minimal": -0.02, "standard": 0.00, "extended": 0.04}[cand.tool_profile]
+
         topo_q = {
             TopologyType.CHAIN: 0.00,
-            TopologyType.STAR: 0.04,
-            TopologyType.HIERARCHICAL: 0.07 if (n >= 4 and c > 0.55) else 0.02,
-            TopologyType.MESH: 0.05 if c > 0.75 else -0.01,
+            TopologyType.STAR: 0.035,
+            TopologyType.HIERARCHICAL: 0.065 if (n >= 4 and c > 0.55) else 0.02,
+            TopologyType.MESH: 0.04 if c > 0.75 else -0.015,
         }[cand.topology]
-        topo_comm = {
-            TopologyType.CHAIN: max(0.05, (n - 1) / 15.0),
-            TopologyType.STAR: max(0.08, (n - 1) / 11.0),
-            TopologyType.HIERARCHICAL: max(0.10, n / 10.0),
-            TopologyType.MESH: min(1.0, (n * (n - 1) / 2.0) / 15.0),
+        raw_edges = {
+            TopologyType.CHAIN: max(0, n - 1),
+            TopologyType.STAR: max(0, n - 1),
+            TopologyType.HIERARCHICAL: max(0, n),
+            TopologyType.MESH: n * (n - 1) // 2,
         }[cand.topology]
 
-        # Communication pruning factor
         comm_factor = {
-            CommunicationMode.IRIS: 0.60,
+            CommunicationMode.IRIS: 0.62,
             CommunicationMode.STATIC: 0.85,
             CommunicationMode.FULL: 1.00,
         }[cand.comm_mode]
-        comm_overhead = min(1.0, topo_comm * comm_factor)
+        raw_msgs = raw_edges * 2 * (3 if cand.stopping_mode == StoppingMode.FIXED else 2) * comm_factor
+        comm_prior = self.normalizer.normalize_messages(raw_msgs)
 
-        # Verification factor
         n_verif = len(cand.verification_strategies)
-        verif_bonus = 0.06 * min(n_verif, 3) * (0.6 + 0.4 * c)
-        verif_cost = 0.07 * n_verif
-        verif_lat = 0.08 * n_verif
+        verif_bonus = 0.055 * min(n_verif, 3) * (0.6 + 0.4 * c)
+        verif_cost = 0.065 * n_verif
+        verif_lat = 0.075 * n_verif
 
-        # Team capacity vs task complexity
-        capacity = min(1.0, (0.35 + 0.14 * n + match + mp_q + topo_q))
+        # Budget fraction trades cost/latency cap vs capacity
+        bf = cand.budget_fraction
+        bf_q_pen = 0.08 * (1.0 - bf)
+        capacity = min(1.0, 0.35 + 0.14 * n + match + mp_q + topo_q + tool_q)
         complexity_penalty = max(0.0, (c - capacity) * 0.45)
 
-        q_prior = float(np.clip(0.56 + 0.22 * (n / 6.0) + match + mp_q + topo_q + verif_bonus - complexity_penalty, 0.05, 0.99))
-        s_prior = float(np.clip(q_prior * 0.96 + (0.04 if "verifier" in role_set else -0.04) - 0.10 * max(0.0, c - 0.55) * (1.0 - n / 6.0), 0.05, 0.99))
-        r_prior = float(np.clip(0.45 + 0.16 * n_verif + (0.10 if "critic" in role_set else 0.0) + (0.08 if "verifier" in role_set else 0.0), 0.05, 0.99))
+        q_prior = float(np.clip(0.54 + 0.22 * (n / 6.0) + match + mp_q + tool_q + topo_q + verif_bonus - complexity_penalty - bf_q_pen, 0.05, 0.99))
+        s_prior = float(np.clip(q_prior * 0.95 + (0.04 if "verifier" in role_set else -0.04) - 0.10 * max(0.0, c - 0.55) * (1.0 - n / 6.0), 0.05, 0.99))
+        r_prior = float(np.clip(0.45 + 0.15 * n_verif + (0.10 if "critic" in role_set else 0.0) + (0.08 if "verifier" in role_set else 0.0), 0.05, 0.99))
 
-        cost_prior = float(np.clip(0.06 + (n / 6.0) * 0.45 * mp_cost + verif_cost + 0.12 * comm_overhead, 0.02, 1.0))
-        lat_prior = float(np.clip(0.06 + (n / 6.0) * 0.42 * mp_lat + verif_lat + 0.18 * comm_overhead, 0.02, 1.0))
+        cost_prior = float(np.clip((0.05 + (n / 6.0) * 0.45 * mp_cost + verif_cost + tool_cost + 0.12 * comm_prior) * (0.65 + 0.35 * bf), 0.02, 1.0))
+        lat_prior = float(np.clip((0.05 + (n / 6.0) * 0.42 * mp_lat + verif_lat + tool_lat + 0.18 * comm_prior) * (0.70 + 0.30 * bf), 0.02, 1.0))
+
         if cand.stopping_mode == StoppingMode.IRIS:
             cost_prior = max(0.02, cost_prior * 0.86)
             lat_prior = max(0.02, lat_prior * 0.84)
@@ -462,11 +644,14 @@ class MultiObjectiveOptimizer:
             cost_prior = max(0.02, cost_prior * 0.92)
             lat_prior = max(0.02, lat_prior * 0.91)
 
-        # ── Experience Calibration (Outcome-Aware Kernel Blending) ────────────
+        # ── Empirical Calibration (Normalized consistently via ObjectiveNormalizer) ──
         exp_support = 0.0
+        n_support = 0
+        uncertainty = 0.25  # Prior epistemic uncertainty without empirical traces
+
         if experiences:
             sim_weights = []
-            q_obs, s_obs, c_obs, l_obs, m_obs = [], [], [], [], []
+            q_obs, s_obs, r_obs, c_obs, l_obs, m_obs = [], [], [], [], [], []
             for trace in experiences:
                 action = getattr(trace, "action", None)
                 if action is None:
@@ -480,36 +665,42 @@ class MultiObjectiveOptimizer:
                     t_topo = action.topology.topology_type.value
                     t_comm = action.communication_policy.mode.value
 
-                # Action-space Jaccard similarity
                 union = max(len(role_set | t_roles), 1)
                 role_sim = len(role_set & t_roles) / union
                 topo_sim = 1.0 if t_topo == cand.topology.value else 0.0
                 comm_sim = 1.0 if t_comm == cand.comm_mode.value else 0.0
                 act_sim = 0.55 * role_sim + 0.30 * topo_sim + 0.15 * comm_sim
-
                 if act_sim < 0.25:
                     continue
-                # Weight by similarity * outcome reliability
+
                 w = act_sim ** 2
                 sim_weights.append(w)
                 q_obs.append(float(getattr(trace, "quality_score", q_prior)))
                 s_obs.append(1.0 if getattr(trace, "success", False) else 0.0)
-                c_obs.append(min(1.0, float(getattr(trace, "cost_usd", cost_prior))))
-                l_obs.append(min(1.0, float(getattr(trace, "latency_seconds", 60.0)) / 120.0))
-                m_obs.append(min(1.0, float(getattr(trace, "total_messages", 10)) / 50.0))
+                vp = getattr(trace, "verification_passed", None)
+                errs = int(getattr(trace, "error_count", 0))
+                rec = bool(getattr(trace, "recovered", False))
+                r_val = (0.6 if vp is True else (0.3 if vp is None else 0.0)) + (0.2 if (errs == 0 or rec) else 0.0) + 0.2 * math.exp(-0.5 * errs)
+                r_obs.append(float(np.clip(r_val, 0.0, 1.0)))
+                c_obs.append(self.normalizer.normalize_cost(float(getattr(trace, "cost_usd", 0.0))))
+                l_obs.append(self.normalizer.normalize_latency(float(getattr(trace, "latency_seconds", 0.0))))
+                m_obs.append(self.normalizer.normalize_messages(float(getattr(trace, "total_messages", 0.0))))
 
             if sim_weights:
                 w_arr = np.array(sim_weights, dtype=np.float64)
                 total_w = float(np.sum(w_arr))
                 w_norm = w_arr / max(total_w, 1e-9)
-                alpha = min(0.65, total_w / (total_w + 1.5))  # Bayesian shrinkage
+                alpha = min(0.65, total_w / (total_w + 1.5))
                 exp_support = alpha
+                n_support = len(sim_weights)
+                uncertainty = float(np.clip(0.25 * (1.0 - alpha) + (float(np.std(q_obs)) if len(q_obs) > 1 else 0.08), 0.02, 0.5))
 
                 q_prior = float((1 - alpha) * q_prior + alpha * np.dot(w_norm, q_obs))
                 s_prior = float((1 - alpha) * s_prior + alpha * np.dot(w_norm, s_obs))
+                r_prior = float((1 - alpha) * r_prior + alpha * np.dot(w_norm, r_obs))
                 cost_prior = float((1 - alpha) * cost_prior + alpha * np.dot(w_norm, c_obs))
                 lat_prior = float((1 - alpha) * lat_prior + alpha * np.dot(w_norm, l_obs))
-                comm_overhead = float((1 - alpha) * comm_overhead + alpha * np.dot(w_norm, m_obs))
+                comm_prior = float((1 - alpha) * comm_prior + alpha * np.dot(w_norm, m_obs))
 
         cand.experience_support = exp_support
         return ObjectiveVector(
@@ -518,8 +709,32 @@ class MultiObjectiveOptimizer:
             reliability=float(np.clip(r_prior, 0.0, 1.0)),
             cost=float(np.clip(cost_prior, 0.0, 1.0)),
             latency=float(np.clip(lat_prior, 0.0, 1.0)),
-            communication=float(np.clip(comm_overhead, 0.0, 1.0)),
+            communication=float(np.clip(comm_prior, 0.0, 1.0)),
+            uncertainty=uncertainty,
+            n_empirical_support=n_support,
         )
+
+    # ── Archive Maintenance ───────────────────────────────────────────────────
+
+    def _update_archive(
+        self,
+        archive: dict[tuple, CandidateConfig],
+        new_candidates: list[CandidateConfig],
+    ) -> list[CandidateConfig]:
+        for c in new_candidates:
+            archive[c.signature] = c
+        items = list(archive.values())
+        if not items:
+            return []
+        mat = np.vstack([c.objective.as_min_array_6d() for c in items])
+        fronts = fast_non_dominated_sort(mat)
+        nd_items = [items[i] for i in fronts[0]] if fronts else items
+        archive.clear()
+        for c in nd_items:
+            archive[c.signature] = c
+        return nd_items
+
+    # ── Main Optimization Entrypoint ──────────────────────────────────────────
 
     def optimize(
         self,
@@ -534,12 +749,21 @@ class MultiObjectiveOptimizer:
         stopping_mode: StoppingMode = StoppingMode.IRIS,
         comm_mode: CommunicationMode = CommunicationMode.IRIS,
         track_convergence: bool = True,
+        eval_budget: int | None = None,
+        seed: int | None = None,
     ) -> OptimizationResult:
         """
-        Solve the multi-objective orchestration optimization problem.
+        Execute genuine discrete search within a fixed evaluation budget.
+        Modes:
+          - pareto_nsga2:           Genuine discrete NSGA-II with crossover, mutation, archive
+          - weighted_scalarization: Equal-budget random search scored by linear scalarization
+          - random_search:          Equal-budget random search maintaining Pareto archive
         """
         weights = weights or ObjectiveWeights()
-        candidates = self.generate_candidates(
+        run_seed = self.seed if seed is None else seed
+        rng = np.random.default_rng(run_seed)
+
+        domains = self._gene_domains(
             features=features,
             use_dynamic_topology=use_dynamic_topology,
             use_comm_control=use_comm_control,
@@ -549,88 +773,133 @@ class MultiObjectiveOptimizer:
             comm_mode=comm_mode,
         )
 
-        # Evaluate all feasible candidates
-        for cand in candidates:
+        # Equal evaluation budget for fair algorithm comparison
+        pop_size = self.population_size
+        budget = eval_budget if eval_budget is not None else pop_size * (1 + self.n_generations // 2)
+        seen_sigs: set[tuple] = set()
+        evaluated: list[CandidateConfig] = []
+        archive: dict[tuple, CandidateConfig] = {}
+        dups_skipped = 0
+        conv_3d: list[float] = []
+        conv_6d: list[float] = []
+
+        def _eval_and_record(c: CandidateConfig) -> bool:
+            nonlocal dups_skipped
+            if c.signature in seen_sigs:
+                dups_skipped += 1
+                return False
+            seen_sigs.add(c.signature)
+            c.objective = self.estimate_objectives(c, features, experiences)
+            evaluated.append(c)
+            return True
+
+        # Initialize random unique population (no full-space pre-evaluation)
+        attempts = 0
+        pop: list[CandidateConfig] = []
+        while len(pop) < pop_size and len(evaluated) < budget and attempts < pop_size * 10:
+            attempts += 1
+            cand = self._random_candidate(rng, domains)
+            if _eval_and_record(cand):
+                pop.append(cand)
+
+        if not pop:
+            cand = self._random_candidate(rng, domains)
             cand.objective = self.estimate_objectives(cand, features, experiences)
+            pop = [cand]
+            evaluated = [cand]
 
-        rng = np.random.default_rng(self.seed)
-        convergence_history: list[float] = []
+        def _rank_population(items: list[CandidateConfig]) -> None:
+            mat = np.vstack([c.objective.as_min_array_6d() for c in items])
+            fronts = fast_non_dominated_sort(mat)
+            for r, f in enumerate(fronts):
+                cd = crowding_distance(mat, f)
+                for idx in f:
+                    items[idx].rank = r
+                    items[idx].crowding_distance = cd[idx]
 
-        if mode == "pareto_nsga2" and len(candidates) > 1:
-            # Initialize population from feasible set
-            pop_size = min(self.population_size, len(candidates))
-            pop_indices = rng.choice(len(candidates), size=pop_size, replace=False).tolist()
-            pop = [candidates[i] for i in pop_indices]
+        _rank_population(pop)
+        pareto_archive = self._update_archive(archive, pop)
+        n_gens_done = 1
 
-            for _gen in range(self.n_generations):
-                # Offspring: sample new candidates from pool (crossover/mutation analogs)
-                remaining = [c for c in candidates if c.signature not in {p.signature for p in pop}]
-                n_off = min(pop_size // 2, len(remaining))
-                offspring = (
-                    [remaining[i] for i in rng.choice(len(remaining), size=n_off, replace=False)]
-                    if n_off > 0
-                    else []
-                )
-                combined = pop + offspring
-                obj_mat = np.vstack([c.objective.as_min_array() for c in combined])
-                fronts = fast_non_dominated_sort(obj_mat)
+        ref_3d = np.array([1.05, 1.05, 1.05])
+        ref_6d = np.array([1.05] * 6)
 
-                # Environmental selection via rank + crowding distance
-                new_pop: list[CandidateConfig] = []
-                for rank, front in enumerate(fronts):
-                    cd = crowding_distance(obj_mat, front)
-                    for idx in front:
-                        combined[idx].rank = rank
-                        combined[idx].crowding_distance = cd[idx]
-                    if len(new_pop) + len(front) <= pop_size:
-                        new_pop.extend([combined[idx] for idx in front])
-                    else:
-                        front_sorted = sorted(front, key=lambda idx: cd[idx], reverse=True)
-                        needed = pop_size - len(new_pop)
-                        new_pop.extend([combined[idx] for idx in front_sorted[:needed]])
-                        break
-                pop = new_pop
+        if mode == "pareto_nsga2":
+            for gen in range(self.n_generations):
+                if len(evaluated) >= budget:
+                    break
+                n_off = max(4, pop_size // 2)
+                offspring: list[CandidateConfig] = []
+                tries = 0
+                while len(offspring) < n_off and len(evaluated) < budget and tries < n_off * 12:
+                    tries += 1
+                    p1 = self._tournament_select(pop, rng)
+                    p2 = self._tournament_select(pop, rng)
+                    child = self.crossover(p1, p2, rng) if rng.random() < self.crossover_rate else p1.copy()
+                    if rng.random() < self.mutation_rate:
+                        child = self.mutate(child, domains, rng)
+                    if _eval_and_record(child):
+                        offspring.append(child)
 
-                # Track convergence via 3D [1-Q, C, L] hypervolume when requested
+                if offspring:
+                    combined = pop + offspring
+                    _rank_population(combined)
+                    combined.sort(key=lambda c: (c.rank, -c.crowding_distance))
+                    pop = combined[:pop_size]
+                    pareto_archive = self._update_archive(archive, offspring)
+
+                n_gens_done = gen + 1
                 if track_convergence:
-                    qcl_mat = np.vstack([c.objective.as_qcl_min_array() for c in pop if c.rank == 0])
-                    hv = compute_hypervolume(qcl_mat, ref_point=np.array([1.05, 1.05, 1.05]), n_samples=600, seed=self.seed)
-                    convergence_history.append(hv)
-
-            # Final Pareto front across full evaluated archive
-            all_mat = np.vstack([c.objective.as_min_array() for c in candidates])
-            fronts = fast_non_dominated_sort(all_mat)
-            pareto = [candidates[i] for i in fronts[0]] if fronts else candidates[:1]
-            # Select preferred solution from Pareto front via decision-maker preference weights
-            selected = max(pareto, key=lambda c: c.objective.scalarize(weights))
-            if track_convergence:
-                qcl_final = np.vstack([c.objective.as_qcl_min_array() for c in pareto])
-                final_hv = compute_hypervolume(qcl_final, ref_point=np.array([1.05, 1.05, 1.05]), n_samples=1500, seed=self.seed)
-            else:
-                final_hv = 0.0
-            n_gens = self.n_generations
+                    qcl_mat = np.vstack([c.objective.as_qcl_min_array() for c in pareto_archive])
+                    hv3 = compute_hypervolume(qcl_mat, ref_point=ref_3d, n_samples=1200, seed=run_seed)
+                    # Enforce monotonic archive tracking (guard MC sampling variance)
+                    conv_3d.append(max(conv_3d[-1], hv3) if conv_3d else hv3)
+                    m6 = np.vstack([c.objective.as_min_array_6d() for c in pareto_archive])
+                    hv6 = compute_hypervolume(m6, ref_point=ref_6d, n_samples=1200, seed=run_seed)
+                    conv_6d.append(max(conv_6d[-1], hv6) if conv_6d else hv6)
         else:
-            # Weighted scalarization over all candidates
-            selected = max(candidates, key=lambda c: c.objective.scalarize(weights))
-            all_mat = np.vstack([c.objective.as_min_array() for c in candidates])
-            fronts = fast_non_dominated_sort(all_mat)
-            pareto = [candidates[i] for i in fronts[0]] if fronts else [selected]
-            if track_convergence:
-                qcl_final = np.vstack([c.objective.as_qcl_min_array() for c in pareto])
-                final_hv = compute_hypervolume(qcl_final, ref_point=np.array([1.05, 1.05, 1.05]), n_samples=1200, seed=self.seed)
-            else:
-                final_hv = 0.0
-            convergence_history = [final_hv] if track_convergence else []
-            n_gens = 1
+            # Equal-budget random search (for weighted_scalarization / random_search)
+            tries = 0
+            while len(evaluated) < budget and tries < budget * 6:
+                tries += 1
+                cand = self._random_candidate(rng, domains)
+                if _eval_and_record(cand):
+                    pareto_archive = self._update_archive(archive, [cand])
+                    if track_convergence and len(evaluated) % max(4, pop_size // 2) == 0:
+                        qcl_mat = np.vstack([c.objective.as_qcl_min_array() for c in pareto_archive])
+                        hv3 = compute_hypervolume(qcl_mat, ref_point=ref_3d, n_samples=1000, seed=run_seed)
+                        conv_3d.append(max(conv_3d[-1], hv3) if conv_3d else hv3)
+            n_gens_done = max(1, len(conv_3d))
+
+        # Select final configuration
+        if mode == "weighted_scalarization":
+            selected = max(evaluated, key=lambda c: c.objective.scalarize(weights))
+        else:
+            selected = max(pareto_archive, key=lambda c: c.objective.scalarize(weights))
+
+        if track_convergence:
+            qcl_final = np.vstack([c.objective.as_qcl_min_array() for c in pareto_archive])
+            hv3_res = compute_hypervolume_detailed(qcl_final, ref_point=ref_3d, n_samples=2500, seed=run_seed)
+            m6_final = np.vstack([c.objective.as_min_array_6d() for c in pareto_archive])
+            hv6_res = compute_hypervolume_detailed(m6_final, ref_point=ref_6d, n_samples=2500, seed=run_seed)
+            hv3_val, hv3_se, hv6_val = hv3_res.value, hv3_res.std_error, hv6_res.value
+        else:
+            hv3_val, hv3_se, hv6_val = 0.0, 0.0, 0.0
 
         return OptimizationResult(
             selected=selected,
-            pareto_front=pareto,
-            all_candidates=candidates,
-            n_evaluated=len(candidates),
-            n_generations=n_gens,
+            pareto_front=pareto_archive,
+            all_candidates=evaluated,
+            n_evaluated=len(evaluated),
+            n_generations=n_gens_done,
             experience_influence=float(selected.experience_support),
-            hypervolume=final_hv,
+            hypervolume=hv3_val,
+            hypervolume_6d=hv6_val,
+            hypervolume_3d=hv3_val,
+            hypervolume_3d_se=hv3_se,
             mode=mode,
-            convergence_history=convergence_history,
+            convergence_history=conv_3d,
+            convergence_history_6d=conv_6d,
+            n_duplicates_skipped=dups_skipped,
+            normalizer=self.normalizer.to_dict(),
         )
