@@ -1,0 +1,17 @@
+variant,failure_type,detection_rate,recovery_rate,task_success_rate,avg_retries,avg_cost_usd
+B1-Fixed-MAS,tool_failure,0.8333,0.7778,0.6389,1.0,0.0623
+B1-Fixed-MAS,malformed_response,0.75,0.7222,0.6111,0.89,0.06199
+B1-Fixed-MAS,agent_failure,0.8056,0.7222,0.5556,1.11,0.06261
+B1-Fixed-MAS,interrupted_execution,0.75,0.6111,0.4722,1.0,0.0623
+B6-Verification-Aware,tool_failure,0.8333,0.7778,0.6389,1.0,0.03459
+B6-Verification-Aware,malformed_response,0.75,0.7222,0.6111,0.89,0.03428
+B6-Verification-Aware,agent_failure,0.8056,0.7222,0.5556,1.11,0.0349
+B6-Verification-Aware,interrupted_execution,0.75,0.6111,0.4722,1.0,0.03459
+B8-Full-IRIS,tool_failure,1.0,1.0,0.9444,1.03,0.06637
+B8-Full-IRIS,malformed_response,0.9722,0.9722,0.8889,0.97,0.06621
+B8-Full-IRIS,agent_failure,0.9444,0.9444,0.9444,1.06,0.06645
+B8-Full-IRIS,interrupted_execution,0.9167,0.8889,0.8333,1.14,0.06668
+B10-AutoGen,tool_failure,0.8333,0.7778,0.6389,1.0,0.08008
+B10-AutoGen,malformed_response,0.75,0.7222,0.6111,0.89,0.07977
+B10-AutoGen,agent_failure,0.8056,0.7222,0.5278,1.11,0.08039
+B10-AutoGen,interrupted_execution,0.75,0.6111,0.4444,1.0,0.08008

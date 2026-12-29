@@ -1,5 +1,5 @@
-split,mode,success_rate,avg_quality,avg_cost_usd,avg_latency_s,avg_composite,qce
-Seen-ID (test),IRIS (Cold Start),0.8889,0.9102,0.06536,12.76,0.821,13.6
-Seen-ID (test),IRIS (Experience-Guided),0.9444,0.9643,0.063492,12.88,0.8405,14.88
-Unseen-OOD (hard),IRIS (Cold Start),0.875,0.8954,0.085797,15.89,0.7708,10.2
-Unseen-OOD (hard),IRIS (Experience-Guided),0.9375,0.9553,0.082281,16.17,0.7913,11.39
+split,mode,n_tasks,success_rate,success_ci95_low,success_ci95_high,avg_quality,avg_cost_usd,qce,avg_composite
+"Seen-ID (test, n=48)",IRIS (Cold Start),48,0.8333,0.724,0.9427,0.8936,0.068244,12.21,0.7873
+"Seen-ID (test, n=48)",IRIS (Experience-Guided),48,0.9792,0.9373,1.0,0.95,0.08924,10.97,0.8063
+"Unseen-OOD (held-out, n=32)",IRIS (Cold Start),32,0.9375,0.8488,1.0,0.9276,0.113483,8.26,0.7611
+"Unseen-OOD (held-out, n=32)",IRIS (Experience-Guided),32,0.9375,0.8488,1.0,0.9459,0.115293,8.13,0.7592

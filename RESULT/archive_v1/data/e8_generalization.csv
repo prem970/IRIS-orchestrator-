@@ -1,0 +1,5 @@
+split,mode,success_rate,avg_quality,avg_cost_usd,avg_latency_s,avg_composite,qce
+Seen-ID (test),IRIS (Cold Start),0.8889,0.9102,0.06536,12.76,0.821,13.6
+Seen-ID (test),IRIS (Experience-Guided),0.9444,0.9643,0.063492,12.88,0.8405,14.88
+Unseen-OOD (hard),IRIS (Cold Start),0.875,0.8954,0.085797,15.89,0.7708,10.2
+Unseen-OOD (hard),IRIS (Experience-Guided),0.9375,0.9553,0.082281,16.17,0.7913,11.39

@@ -1,0 +1,4 @@
+{
+  "status": "PENDING",
+  "reason": "Local Ollama server was offline during this audit (http://localhost:11434 unreachable). No live LLM result was fabricated. Run `python -m iris.experiments.e9_live_validation` when online."
+}
