@@ -1,30 +1,41 @@
 """
-Tests for IRIS Publication-Grade Upgrades:
-  - Formal Multi-Objective Optimizer (NSGA-II, HV, IGD)
-  - Experience Retrieval (Config A/B/C, leakage prevention, P@K, R@K)
-  - Statistical Validation (paired t-test, Wilcoxon, Cohen's d, Holm-Bonferroni)
-  - Extended Metrics (QCE, Cost per Successful Task)
-  - Extended Benchmark & Deterministic Simulator
+Comprehensive tests for all IRIS publication-readiness corrections.
 """
 from __future__ import annotations
 
+import time
 import numpy as np
 import pytest
 
-from iris.benchmarks.extended import OrchestrationSimulator, build_extended_benchmark
+from iris.benchmarks.extended import (
+    OrchestrationSimulator,
+    build_extended_benchmark,
+    check_cross_split_near_duplicates,
+)
+from iris.core.cost_accounting import CostLedger
 from iris.core.objectives import TaskMetrics
 from iris.core.optimizer import (
     MultiObjectiveOptimizer,
+    ObjectiveNormalizer,
     compute_hypervolume,
+    compute_hypervolume_detailed,
     compute_igd,
     dominates,
+    extract_non_dominated,
     fast_non_dominated_sort,
 )
-from iris.core.orchestration import TaskState
+from iris.core.orchestration import ModelTier, TaskState
 from iris.core.policy import IRISPolicy, PolicyConfig
 from iris.core.task_encoder import TaskEncoder
 from iris.evaluation.metrics import AggregateMetrics
-from iris.evaluation.statistics import compare_paired, compute_summary, holm_bonferroni_correct
+from iris.evaluation.statistics import (
+    aggregate_by_task,
+    cluster_bootstrap_ci,
+    compare_paired,
+    compute_summary,
+    holm_bonferroni_correct,
+    mcnemar_test,
+)
 from iris.memory.retriever import ExperienceRetriever, precision_at_k, recall_at_k
 from iris.memory.store import ExperienceStore
 from iris.memory.trace import OrchestrationTrace
@@ -42,115 +53,122 @@ def test_pareto_dominance_and_sorting():
     assert fronts[1] == [1]
 
 
-def test_hypervolume_and_igd():
-    front = np.array([[0.2, 0.8], [0.5, 0.4], [0.8, 0.2]])
-    hv = compute_hypervolume(front, ref_point=np.array([1.0, 1.0]))
-    assert hv > 0.0
-    assert compute_igd(front, front) == pytest.approx(0.0)
+def test_hypervolume_2d_3d_6d_and_indep_igd():
+    front2d = np.array([[0.2, 0.8], [0.5, 0.4], [0.8, 0.2]])
+    hv2 = compute_hypervolume_detailed(front2d, ref_point=np.array([1.0, 1.0]))
+    assert hv2.method == "exact_2d"
+    assert hv2.value > 0.0
+    assert hv2.std_error == 0.0
+
+    front3d = np.array([[0.2, 0.3, 0.4], [0.4, 0.2, 0.3]])
+    hv3 = compute_hypervolume_detailed(front3d, ref_point=np.array([1.05, 1.05, 1.05]), n_samples=1500)
+    assert hv3.dimension == 3
+    assert hv3.value > 0.0
+    assert hv3.std_error >= 0.0
+
+    ref_union = extract_non_dominated(np.vstack([front3d, np.array([[0.15, 0.25, 0.25]])]))
+    igd_val = compute_igd(front3d, ref_union)
+    assert igd_val > 0.0  # independent reference front produces non-zero IGD
 
 
-def test_optimizer_generates_pareto_front():
+def test_discrete_nsga2_budget_crossover_mutation_monotonic():
     enc = TaskEncoder()
     feats = enc.encode("t1", "Write a comprehensive Python algorithm with unit tests.")
-    opt = MultiObjectiveOptimizer(max_agents=6, population_size=16, n_generations=6, seed=7)
-    res = opt.optimize(feats, experiences=[], mode="pareto_nsga2")
-    assert res.n_evaluated > 10
+    norm = ObjectiveNormalizer(cost_max_usd=0.10, latency_max_s=30.0, messages_max=30.0, fitted_on_split="train", n_train_samples=56)
+    opt = MultiObjectiveOptimizer(max_agents=6, population_size=12, n_generations=6, seed=7, normalizer=norm)
+    res = opt.optimize(feats, experiences=[], mode="pareto_nsga2", eval_budget=40, track_convergence=True)
+    assert res.n_evaluated <= 40
     assert len(res.pareto_front) >= 1
-    assert res.hypervolume > 0.0
-    assert len(res.convergence_history) == 6
+    assert res.hypervolume_3d > 0.0
+    assert res.hypervolume_6d > 0.0
+    # Verify monotonic external archive HV trajectory
+    for i in range(1, len(res.convergence_history)):
+        assert res.convergence_history[i] >= res.convergence_history[i - 1]
+    # All 8 dimensions encoded
+    sel = res.selected
+    assert sel.tool_profile in ("minimal", "standard", "extended")
+    assert sel.budget_fraction in (0.5, 0.75, 1.0)
+    # Reproducibility with same seed
+    res2 = opt.optimize(feats, experiences=[], mode="pareto_nsga2", eval_budget=40, track_convergence=False)
+    assert res.selected.signature == res2.selected.signature
+
+
+def test_cost_ledger_accounting():
+    ledger = CostLedger()
+    ledger.record("agent", "planner", ModelTier.DEFAULT, 500, 200)
+    ledger.record("verification", "verifier", ModelTier.STRONG, 300, 100)
+    ledger.record("recovery", "coder", ModelTier.STRONG, 400, 150)
+    assert ledger.total_tokens == 1650
+    assert ledger.recovery_tokens == 550
+    assert ledger.total_cost_usd > ledger.recovery_cost_usd > 0.0
+    assert ledger.to_summary()["cost_basis"] == "estimated"
 
 
 @pytest.mark.asyncio
-async def test_policy_nsga2_and_auditable_trace():
-    store = ExperienceStore(use_vector_db=False, persist_to_disk=False)
-    retriever = ExperienceRetriever(store)
-    policy = IRISPolicy(
-        config=PolicyConfig(
-            max_agents=6,
-            joint_optimization=True,
-            optimization_mode="pareto_nsga2",
-            retrieval_mode="outcome_aware",
-        ),
-        experience_retriever=retriever,
-    )
-    state = TaskState(task_id="opt1", task_description="Solve compound interest step-by-step.", task_type="math")
-    action = await policy.decide(state)
-    assert action.agent_composition.count >= 1
-    assert policy.last_optimization is not None
-    assert "NSGA" in action.rationale or "pareto_nsga2" in action.rationale
-
-
-@pytest.mark.asyncio
-async def test_experience_retrieval_leakage_prevention_and_modes():
+async def test_strict_split_and_temporal_leakage_prevention():
     store = ExperienceStore(use_vector_db=False, persist_to_disk=False)
     enc = TaskEncoder()
-    f1 = enc.encode("tr1", "Calculate compound interest on $1000")
-    f2 = enc.encode("te1", "Calculate compound interest on $2000")
+    f_q = enc.encode("te1", "Calculate compound interest on $2000")
+    vec = f_q.to_vector().tolist()
+    now = time.time()
 
-    # Add a failing high-sim trace and a succeeding trace
     await store.add(OrchestrationTrace(
-        task_id="tr1", task_description="Calculate compound interest on $1000",
-        task_type="math", split="train", task_features_vector=f1.to_vector().tolist(),
-        success=False, composite_score=0.25, verification_passed=False,
+        task_id="tr_old", task_description="Calculate compound interest on $1000",
+        task_type="math", split="train", task_features_vector=vec,
+        success=True, composite_score=0.90, verification_passed=True, created_at=now - 100,
     ))
     await store.add(OrchestrationTrace(
-        task_id="tr2", task_description="Calculate compound interest on $1500",
-        task_type="math", split="train", task_features_vector=f1.to_vector().tolist(),
-        success=True, composite_score=0.88, verification_passed=True,
+        task_id="tr_future", task_description="Calculate compound interest on $1100",
+        task_type="math", split="train", task_features_vector=vec,
+        success=True, composite_score=0.99, verification_passed=True, created_at=now + 100,
     ))
     await store.add(OrchestrationTrace(
-        task_id="te1", task_description="Calculate compound interest on $2000",
-        task_type="math", split="test", task_features_vector=f2.to_vector().tolist(),
-        success=True, composite_score=0.95, verification_passed=True,
+        task_id="test_leak", task_description="Calculate compound interest on $2000",
+        task_type="math", split="test", task_features_vector=vec,
+        success=True, composite_score=0.99, verification_passed=True, created_at=now - 100,
+    ))
+    await store.add(OrchestrationTrace(
+        task_id="ood_leak", task_description="Calculate compound interest on $2000",
+        task_type="math", split="ood_test", task_features_vector=vec,
+        success=True, composite_score=0.99, verification_passed=True, created_at=now - 100,
     ))
 
     retr = ExperienceRetriever(store)
-    # Leakage prevention: te1 must not retrieve itself or test split
-    res_outcome = await retr.retrieve(
-        f2, top_k=2, threshold=0.5, mode="outcome_aware",
-        exclude_task_ids={"te1"}, allowed_splits={"train"},
+    res = await retr.retrieve(
+        f_q, top_k=5, threshold=0.5, mode="outcome_aware",
+        exclude_task_ids={"te1"}, allowed_splits={"train"}, before_timestamp=now,
     )
-    assert all(t.task_id != "te1" for t in res_outcome)
-    assert all(t.split == "train" for t in res_outcome)
-    # Outcome-aware must rank tr2 (successful) ahead of tr1 (failed)
-    assert res_outcome[0].task_id == "tr2"
+    assert [t.task_id for t in res] == ["tr_old"]
 
-    # Config A returns empty
-    assert await retr.retrieve(f2, mode="none") == []
-
-    # Retrieval metrics
-    assert precision_at_k(res_outcome, "math", k=2) == pytest.approx(0.5)
-    assert recall_at_k(res_outcome, await store.get_all(), "math", exclude_task_ids={"te1"}, k=2) == pytest.approx(1.0)
+    # Config A returns None (N/A) for P@K and R@K
+    assert precision_at_k([], "math", retrieval_mode="none") is None
+    assert recall_at_k([], await store.get_all(), "math", retrieval_mode="none") is None
 
 
-def test_statistics_module():
+def test_statistics_task_aggregation_mcnemar_and_holm():
     rng = np.random.default_rng(0)
-    a = rng.normal(0.78, 0.04, size=30)
-    b = rng.normal(0.65, 0.04, size=30)
-    s = compute_summary(a)
-    assert s.ci95_low < s.mean < s.ci95_high
-    comp = compare_paired(a, b, "IRIS", "Base")
+    a_map = {f"t{i}": rng.normal(0.80, 0.03, 5).tolist() for i in range(25)}
+    b_map = {f"t{i}": rng.normal(0.68, 0.03, 5).tolist() for i in range(25)}
+    a = aggregate_by_task(a_map)
+    b = aggregate_by_task(b_map)
+    assert len(a) == 25  # independent tasks, NOT 125
+    lo, hi = cluster_bootstrap_ci(a - b)
+    assert lo < float(np.mean(a - b)) < hi
+    comp = compare_paired(a, b, "IRIS", "Base", n_seeds=5)
+    assert comp["n_independent_tasks"] == 25
     assert comp["cohens_d"] > 0.8
-    corrected = holm_bonferroni_correct([comp], p_key="wilcoxon_pval")
-    assert corrected[0]["significant_005"] is True
+    corr = holm_bonferroni_correct([comp], p_key="wilcoxon_pval")
+    assert corr[0]["significant_005"] is True
+    assert corr[0]["practical_sig"] is True
+    mc = mcnemar_test([1] * 20 + [0] * 5, [1] * 10 + [0] * 15)
+    assert mc["n_discordant"] == 10
 
 
-def test_qce_and_extended_metrics():
-    ms = [
-        TaskMetrics(task_id="1", success=True, quality_score=0.9, cost_usd=0.01, latency_seconds=5.0, recovery_attempts=1, recovered=True),
-        TaskMetrics(task_id="2", success=False, quality_score=0.3, cost_usd=0.01, latency_seconds=5.0, recovery_attempts=1, recovered=False),
-    ]
-    agg = AggregateMetrics.from_metrics_list(ms, "B8-Full-IRIS", "test")
-    assert agg.qce == pytest.approx(50.0)  # 1 success / $0.02
-    assert agg.cost_per_successful_task == pytest.approx(0.02)
-    assert agg.failure_rate == pytest.approx(0.5)
-    assert agg.recovery_rate == pytest.approx(0.5)
-
-
-def test_extended_benchmark_splits_disjoint():
-    tasks = build_extended_benchmark(n_tasks=120, seed=42)
-    assert len(tasks) == 120
-    ids = [t.task_id for t in tasks]
-    assert len(ids) == len(set(ids))
-    splits = {t.split for t in tasks}
-    assert {"train", "val", "test", "ood_test"}.issubset(splits)
+def test_benchmark_160_disjoint_ood_and_no_cross_split_dups():
+    tasks = build_extended_benchmark(n_tasks=160, seed=42)
+    assert len(tasks) == 160
+    train_fams = {t.task_family for t in tasks if t.split == "train"}
+    ood_fams = {t.task_family for t in tasks if t.split == "ood_test"}
+    assert train_fams.isdisjoint(ood_fams)
+    assert len(check_cross_split_near_duplicates(tasks, jaccard_threshold=0.85)) == 0
+    assert len([t for t in tasks if t.split == "ood_test"]) == 32

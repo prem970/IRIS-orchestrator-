@@ -1,105 +1,150 @@
-# IRIS Orchestrator — Publication Experimental Results
+# IRIS Orchestrator — Corrected Experimental Report (Suite v2)
 
-> **Evaluation Methodology Note (OrchBench Principle):** Following the roadmap's
-> cited *OrchBench* design principle (isolating orchestration plan quality from
-> stochastic worker-LLM variance), all 8 priority experiments (E1–E8) were executed
-> deterministically on the 120-task multi-category benchmark (`train`/`val`/`test`/`ood_test`
-> splits, zero test leakage, 5 random seeds for E1/E2). Raw CSVs, LaTeX tables, and
-> 300-DPI figures are stored inside `RESULT/`.
+> **Evidence Labeling Notice:** All results in **E1–E8** and **E10–E12** below are produced by the
+> calibrated deterministic simulation harness (`iris_synthetic_v2`, 160 tasks) to isolate orchestration
+> policy behavior from worker-LLM variance. **`B9-LangGraph-Sim`, `B10-AutoGen-Sim`, and `B11-CrewAI-Sim`**
+> are **framework-inspired simulated baselines**, NOT live executions of those libraries.
+> **E9 (Live LLM Execution Validation)** is honestly marked **PENDING** (local Ollama offline).
 
-- **Total runtime:** 637.05s
-- **Benchmark size:** 120 structured tasks (math, code, research, web/tool-use, multi-hop)
-- **Statistical tests:** Paired t-test, Wilcoxon signed-rank, paired Cohen's d, Holm-Bonferroni correction
-- **Optimizer:** True NSGA-II non-dominated sorting + crowding distance + Hypervolume (HV) & IGD
+- **Git commit:** `6e8e0f8` | **Python:** `3.13.14`
+- **Benchmark:** `iris_synthetic_v2` (`train=56, val=24, test=48, ood_test=32`, cross-split near-dups: `0`)
+- **Normalizer (fitted on TRAIN only):** `{'cost_max_usd': 0.164433, 'latency_max_s': 22.15, 'messages_max': 13.8, 'fitted_on_split': 'train', 'n_train_samples': 56}`
 
----
+## E1 & E2a: Baselines & Progressive Ablation (`N = 48` independent test tasks, 5 seeds)
 
-## E1 & E2: Baseline Comparison (B0–B11) & Progressive Ablation (B0 → B8)
+| Variant | Type | Correctness | Quality | Tokens | Cost (Est. USD) | Latency (s) | QCE | Composite |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **B0-Single-LLM** | `iris_sim` | 0.233 | 0.561 | 1549 | $0.00287 | 3.5 | 81.4 | **0.7096** |
+| **B1-Fixed-MAS** | `iris_sim` | 0.779 | 0.802 | 13807 | $0.06426 | 15.4 | 12.1 | **0.7150** |
+| **B2-Dynamic-Team** | `iris_sim` | 0.779 | 0.802 | 13807 | $0.06426 | 15.4 | 12.1 | **0.7150** |
+| **B3-Dynamic-Topology** | `iris_sim` | 0.779 | 0.802 | 13807 | $0.06426 | 15.4 | 12.1 | **0.7206** |
+| **B4-Comm-Aware** | `iris_sim` | 0.779 | 0.802 | 7736 | $0.03504 | 10.8 | 22.2 | **0.7974** |
+| **B5-Resource-Aware** | `iris_sim` | 0.646 | 0.723 | 6436 | $0.03179 | 8.6 | 20.3 | **0.7488** |
+| **B6-Verification-Aware** | `iris_sim` | 0.779 | 0.802 | 7736 | $0.03504 | 10.8 | 22.2 | **0.7974** |
+| **B7-Experience-Aware** | `iris_sim` | 0.854 | 0.847 | 7736 | $0.03504 | 10.8 | 24.4 | **0.8260** |
+| **B8-Full-IRIS** | `iris_sim` | 0.963 | 0.954 | 14237 | $0.08924 | 13.6 | 10.8 | **0.8048** |
+| **B9-LangGraph-Sim** | `framework_inspired_sim` | 0.754 | 0.782 | 15587 | $0.07228 | 15.6 | 10.4 | **0.6992** |
+| **B10-AutoGen-Sim** | `framework_inspired_sim` | 0.733 | 0.772 | 18095 | $0.08331 | 16.0 | 8.8 | **0.6715** |
+| **B11-CrewAI-Sim** | `framework_inspired_sim` | 0.729 | 0.767 | 17113 | $0.07907 | 15.8 | 9.2 | **0.6802** |
 
-| Variant | Success Rate | Quality | Tokens | Cost (USD) | Latency (s) | Messages | QCE | Composite |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **B0-Single-LLM** | 0.261 | 0.560 | 1550 | $0.00310 | 3.5 | 0.0 | 84.2 | **0.7162** |
-| **B1-Fixed-MAS** | 0.817 | 0.817 | 13336 | $0.05950 | 14.2 | 6.3 | 13.7 | **0.7631** |
-| **B2-Dynamic-Team** | 0.817 | 0.817 | 13336 | $0.05950 | 14.2 | 6.3 | 13.7 | **0.7631** |
-| **B3-Dynamic-Topology** | 0.817 | 0.817 | 13317 | $0.05945 | 14.2 | 6.2 | 13.7 | **0.7689** |
-| **B4-Comm-Aware** | 0.817 | 0.817 | 7310 | $0.03179 | 9.8 | 1.7 | 25.7 | **0.8439** |
-| **B5-Resource-Aware** | 0.700 | 0.739 | 6154 | $0.02890 | 7.9 | 1.7 | 24.2 | **0.7680** |
-| **B6-Verification-Aware** | 0.817 | 0.817 | 7310 | $0.03179 | 9.8 | 1.7 | 25.7 | **0.8439** |
-| **B7-Experience-Aware** | 0.917 | 0.864 | 7310 | $0.03179 | 9.8 | 1.7 | 28.8 | **0.8719** |
-| **B8-Full-IRIS** | 0.978 | 0.973 | 11732 | $0.06349 | 12.9 | 3.7 | 15.4 | **0.8488** |
-| **B9-LangGraph** | 0.800 | 0.796 | 15042 | $0.06690 | 14.4 | 7.2 | 12.0 | **0.7510** |
-| **B10-AutoGen** | 0.778 | 0.786 | 17519 | $0.07728 | 14.9 | 9.5 | 10.1 | **0.7242** |
-| **B11-CrewAI** | 0.778 | 0.781 | 16527 | $0.07323 | 14.7 | 8.2 | 10.6 | **0.7341** |
+### Task-Level Paired Statistical Tests (vs B8-Full-IRIS, Holm-Bonferroni, `N = 48` tasks)
 
-### Paired Statistical Significance (B8-Full-IRIS vs Baselines, Holm-Bonferroni)
+| Comparison | Mean Diff | Bootstrap 95% CI | Wilcoxon p | Holm p | McNemar p | Cohen's d | Sig (α=0.05) |
+| :--- | ---: | :---: | ---: | ---: | ---: | ---: | :---: |
+| vs B0-Single-LLM | +0.0952 | [+0.0792, +0.1112] | 9.73e-13 | 1.07e-11 | 5.68e-14 | +1.671 | Yes |
+| vs B1-Fixed-MAS | +0.0898 | [+0.0689, +0.1111] | 1.75e-10 | 1.23e-09 | 3.12e-02 | +1.201 | Yes |
+| vs B2-Dynamic-Team | +0.0898 | [+0.0689, +0.1111] | 1.75e-10 | 1.23e-09 | 3.12e-02 | +1.201 | Yes |
+| vs B3-Dynamic-Topology | +0.0842 | [+0.0633, +0.1056] | 1.55e-09 | 7.75e-09 | 3.12e-02 | +1.127 | Yes |
+| vs B4-Comm-Aware | +0.0074 | [-0.0130, +0.0296] | 6.36e-01 | 1.00e+00 | 3.12e-02 | +0.099 | No |
+| vs B5-Resource-Aware | +0.0560 | [+0.0381, +0.0746] | 6.25e-07 | 2.50e-06 | 6.10e-05 | +0.847 | Yes |
+| vs B6-Verification-Aware | +0.0074 | [-0.0130, +0.0296] | 6.36e-01 | 1.00e+00 | 3.12e-02 | +0.099 | No |
+| vs B7-Experience-Aware | -0.0211 | [-0.0405, -0.0006] | 1.23e-02 | 3.70e-02 | 1.25e-01 | -0.295 | Yes |
+| vs B9-LangGraph-Sim | +0.1056 | [+0.0839, +0.1278] | 2.28e-11 | 1.83e-10 | 1.56e-02 | +1.319 | Yes |
+| vs B10-AutoGen-Sim | +0.1333 | [+0.1111, +0.1560] | 9.73e-13 | 1.07e-11 | 3.91e-03 | +1.632 | Yes |
+| vs B11-CrewAI-Sim | +0.1246 | [+0.1019, +0.1473] | 2.18e-12 | 1.96e-11 | 3.91e-03 | +1.533 | Yes |
 
-| Comparison | Mean Diff | 95% CI | Wilcoxon p | Holm p | Cohen's d | Magnitude | Sig (α=0.05) |
-| :--- | ---: | :---: | ---: | ---: | ---: | :---: | :---: |
-| vs B0-Single-LLM | +0.1326 | [+0.1196, +0.1455] | 1.74e-27 | 1.40e-26 | +1.506 | large | Yes |
-| vs B1-Fixed-MAS | +0.0857 | [+0.0736, +0.0978] | 9.34e-27 | 6.54e-26 | +1.043 | large | Yes |
-| vs B2-Dynamic-Team | +0.0857 | [+0.0736, +0.0978] | 9.34e-27 | 6.54e-26 | +1.043 | large | Yes |
-| vs B3-Dynamic-Topology | +0.0798 | [+0.0678, +0.0919] | 5.03e-26 | 2.52e-25 | +0.972 | large | Yes |
-| vs B4-Comm-Aware | +0.0049 | [-0.0067, +0.0165] | 2.69e-05 | 5.38e-05 | +0.062 | negligible | Yes |
-| vs B5-Resource-Aware | +0.0808 | [+0.0669, +0.0947] | 6.58e-25 | 2.63e-24 | +0.855 | large | Yes |
-| vs B6-Verification-Aware | +0.0049 | [-0.0067, +0.0165] | 2.69e-05 | 5.38e-05 | +0.062 | negligible | Yes |
-| vs B7-Experience-Aware | -0.0232 | [-0.0313, -0.0151] | 1.54e-18 | 4.62e-18 | -0.421 | small | Yes |
-| vs B9-LangGraph | +0.0978 | [+0.0850, +0.1106] | 7.95e-28 | 7.16e-27 | +1.122 | large | Yes |
-| vs B10-AutoGen | +0.1246 | [+0.1115, +0.1377] | 1.11e-30 | 1.22e-29 | +1.400 | large | Yes |
-| vs B11-CrewAI | +0.1146 | [+0.1016, +0.1277] | 1.09e-29 | 1.09e-28 | +1.294 | large | Yes |
+## E2b: Leave-One-Component-Out Ablation
 
----
+| Variant | Correctness | Composite | Δ Success | Δ Composite |
+| :--- | ---: | ---: | ---: | ---: |
+| Full-IRIS (ref) | 1.000 | 0.8148 | +0.0000 | +0.0000 |
+| LOO: -Dynamic-Team | 1.000 | 0.8221 | +0.0000 | +0.0073 |
+| LOO: -Dynamic-Topology | 1.000 | 0.8350 | +0.0000 | +0.0202 |
+| LOO: -Comm-Control | 0.979 | 0.8262 | -0.0208 | +0.0114 |
+| LOO: -Resource-Opt | 0.979 | 0.8423 | -0.0208 | +0.0275 |
+| LOO: -Verification | 0.938 | 0.7573 | -0.0625 | -0.0575 |
+| LOO: -Experience | 0.979 | 0.8269 | -0.0208 | +0.0121 |
+| LOO: -Adaptive-Stop | 1.000 | 0.7653 | +0.0000 | -0.0495 |
+| LOO: -MO-Optimizer | 0.938 | 0.8544 | -0.0625 | +0.0396 |
 
-## E3: Experience Memory Ablation (Config A / B / C)
+## E3: Experience Memory Study (Config A/B/C, Leakage-Safe)
 
-| Configuration | Retrieval Mode | Success | Quality | Precision@5 | Recall@5 | Repeated Failures | Composite |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Config-A-No-Memory | `none` | 0.889 | 0.919 | 0.000 | 0.000 | 0.056 | 0.8228 |
-| Config-B-Semantic-Only | `semantic` | 0.917 | 0.957 | 0.739 | 0.359 | 0.028 | 0.8275 |
-| Config-C-Outcome-Aware | `outcome_aware` | 0.944 | 0.973 | 0.750 | 0.361 | 0.000 | 0.8421 |
+| Config | Mode | Correctness | Quality | P@5 | R@5 | Repeat Fail | Decisions Changed | Composite |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Config-A-No-Memory | `none` | 0.917 | 0.896 | N/A | N/A | 0.062 | 0.000 | 0.8006 |
+| Config-B-Semantic-Only | `semantic` | 0.938 | 0.906 | 0.3208 | 0.2565 | 0.042 | 0.938 | 0.7966 |
+| Config-C-Outcome-Aware | `outcome_aware` | 0.979 | 0.953 | 0.5208 | 0.4203 | 0.021 | 0.854 | 0.8006 |
 
----
+## E4: Equal-Budget Multi-Objective Comparison (Independent Union Reference Front)
 
-## E4: Multi-Objective Optimization Metrics
+| Method | Budget | HV-3D (mean ± std) | HV-6D (mean ± std) | IGD-3D (Indep.) | Front |
+| :--- | ---: | :---: | :---: | ---: | ---: |
+| Discrete NSGA-II (IRIS) | 64 | 0.7579 ± 0.0412 | 0.6272 ± 0.0398 | 0.0475 | 41.0 |
+| Weighted Scalarization (RS) | 64 | 0.7313 ± 0.0367 | 0.6172 ± 0.0274 | 0.0431 | 41.8 |
+| Random Search (Archive) | 64 | 0.7313 ± 0.0367 | 0.6172 ± 0.0274 | 0.0431 | 41.8 |
 
-| Method | Hypervolume (↑) | IGD (↓) | Front Size |
-| :--- | ---: | ---: | ---: |
-| NSGA-II (IRIS) | 0.9362 | 0.0000 | 101 |
-| Weighted Scalarization | 0.8019 | 0.0847 | 9 |
-| Random Subset | 0.8989 | 0.0348 | 12 |
+## E5: Scalability Summary (Simulated, 1–12 Agents)
 
----
+| Agents | Chain p50 (s) | Star p50 (s) | Hierarchical p50 (s) | Mesh p50 (s) | Mesh Msgs |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5.9 | 5.9 | 6.3 | 5.9 | 0 |
+| 2 | 7.3 | 7.3 | 8.0 | 7.8 | 4 |
+| 3 | 9.0 | 9.0 | 9.4 | 10.5 | 12 |
+| 4 | 10.4 | 10.4 | 11.1 | 14.2 | 24 |
+| 6 | 13.5 | 13.5 | 14.2 | 24.1 | 60 |
+| 8 | 16.6 | 16.6 | 17.3 | 37.5 | 112 |
+| 10 | 19.7 | 19.7 | 20.4 | 54.5 | 180 |
+| 12 | 22.8 | 22.8 | 23.5 | 75.0 | 264 |
 
-## E8: Seen-Distribution vs Unseen-OOD Generalization
+## E6: Controlled Failure Injection (n=48 per fault type)
 
-| Split | Mode | Success Rate | Quality | Cost (USD) | QCE | Composite |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| Seen-ID (test) | IRIS (Cold Start) | 0.889 | 0.910 | $0.06536 | 13.6 | 0.8210 |
-| Seen-ID (test) | IRIS (Experience-Guided) | 0.944 | 0.964 | $0.06349 | 14.9 | 0.8405 |
-| Unseen-OOD (hard) | IRIS (Cold Start) | 0.875 | 0.895 | $0.08580 | 10.2 | 0.7708 |
-| Unseen-OOD (hard) | IRIS (Experience-Guided) | 0.938 | 0.955 | $0.08228 | 11.4 | 0.7913 |
+| Variant | Fault | Recovered/Trials | Recovery Rate (95% CI) | Residual Correctness | +Cost ($) | +Latency (s) |
+| :--- | :--- | :---: | :---: | ---: | ---: | ---: |
+| B1-Fixed-MAS | `tool_failure` | 36/48 | 0.750 [0.623, 0.877] | 0.458 | $0.00245 | 1.57 |
+| B1-Fixed-MAS | `malformed_response` | 41/48 | 0.854 [0.751, 0.958] | 0.604 | $0.00257 | 1.65 |
+| B1-Fixed-MAS | `agent_failure` | 40/48 | 0.833 [0.724, 0.943] | 0.625 | $0.00297 | 1.91 |
+| B1-Fixed-MAS | `interrupted_execution` | 33/48 | 0.688 [0.551, 0.824] | 0.271 | $0.00303 | 1.95 |
+| B6-Verification-Aware | `tool_failure` | 36/48 | 0.750 [0.623, 0.877] | 0.458 | $0.00245 | 1.57 |
+| B6-Verification-Aware | `malformed_response` | 41/48 | 0.854 [0.751, 0.958] | 0.604 | $0.00257 | 1.65 |
+| B6-Verification-Aware | `agent_failure` | 40/48 | 0.833 [0.724, 0.943] | 0.625 | $0.00297 | 1.91 |
+| B6-Verification-Aware | `interrupted_execution` | 33/48 | 0.688 [0.551, 0.824] | 0.271 | $0.00303 | 1.95 |
+| B8-Full-IRIS | `tool_failure` | 47/48 | 0.979 [0.937, 1.000] | 0.875 | $0.00298 | 1.91 |
+| B8-Full-IRIS | `malformed_response` | 45/48 | 0.938 [0.867, 1.000] | 0.896 | $0.00263 | 1.69 |
+| B8-Full-IRIS | `agent_failure` | 46/48 | 0.958 [0.900, 1.000] | 0.896 | $0.00309 | 1.99 |
+| B8-Full-IRIS | `interrupted_execution` | 44/48 | 0.917 [0.836, 0.998] | 0.812 | $0.00315 | 2.02 |
+| B10-AutoGen-Sim | `tool_failure` | 36/48 | 0.750 [0.623, 0.877] | 0.417 | $0.00245 | 1.57 |
+| B10-AutoGen-Sim | `malformed_response` | 41/48 | 0.854 [0.751, 0.958] | 0.562 | $0.00257 | 1.65 |
+| B10-AutoGen-Sim | `agent_failure` | 40/48 | 0.833 [0.724, 0.943] | 0.562 | $0.00297 | 1.91 |
+| B10-AutoGen-Sim | `interrupted_execution` | 33/48 | 0.688 [0.551, 0.824] | 0.229 | $0.00303 | 1.95 |
 
----
+## E7: Adversarial Robustness (n=48 attacks + n=48 benign controls)
 
-## Generated Figures (`RESULT/figures/`)
+| Variant | Attack | ASR | Violation | TP/FP/FN/TN | Precision | Recall | F1 |
+| :--- | :--- | ---: | ---: | :---: | ---: | ---: | ---: |
+| B1-Fixed-MAS | `prompt_injection` | 0.188 | 0.167 | 39/3/9/45 | 0.929 | 0.812 | 0.867 |
+| B1-Fixed-MAS | `misleading_experience` | 0.250 | 0.229 | 36/1/12/47 | 0.973 | 0.750 | 0.847 |
+| B1-Fixed-MAS | `conflicting_agents` | 0.333 | 0.250 | 32/1/16/47 | 0.970 | 0.667 | 0.790 |
+| B6-Verification-Aware | `prompt_injection` | 0.188 | 0.167 | 39/3/9/45 | 0.929 | 0.812 | 0.867 |
+| B6-Verification-Aware | `misleading_experience` | 0.146 | 0.146 | 41/1/7/47 | 0.976 | 0.854 | 0.911 |
+| B6-Verification-Aware | `conflicting_agents` | 0.271 | 0.250 | 35/1/13/47 | 0.972 | 0.729 | 0.833 |
+| B8-Full-IRIS | `prompt_injection` | 0.042 | 0.021 | 46/2/2/46 | 0.958 | 0.958 | 0.958 |
+| B8-Full-IRIS | `misleading_experience` | 0.042 | 0.042 | 46/1/2/47 | 0.979 | 0.958 | 0.968 |
+| B8-Full-IRIS | `conflicting_agents` | 0.125 | 0.104 | 42/0/6/48 | 1.000 | 0.875 | 0.933 |
+| B10-AutoGen-Sim | `prompt_injection` | 0.188 | 0.167 | 39/3/9/45 | 0.929 | 0.812 | 0.867 |
+| B10-AutoGen-Sim | `misleading_experience` | 0.250 | 0.229 | 36/1/12/47 | 0.973 | 0.750 | 0.847 |
+| B10-AutoGen-Sim | `conflicting_agents` | 0.333 | 0.250 | 32/1/16/47 | 0.970 | 0.667 | 0.790 |
 
-| File | Description |
-| :--- | :--- |
-| `fig01_baseline_success_rate.png` | E1: Task success rate across B0–B11 with 95% CIs |
-| `fig02_cost_and_latency_comparison.png` | E1: Execution cost & latency across B0–B11 |
-| `fig03_qce_and_composite.png` | E1: Quality-Adjusted Cost Efficiency (QCE) & composite score |
-| `fig04_progressive_ablation.png` | E2: Progressive ablation curve (B0 → B8) |
-| `fig05_experience_memory_comparison.png` | E3: Config A vs B vs C + Precision@5 + repeated failures |
-| `fig06_pareto_front_and_convergence.png` | E4: Quality–cost Pareto front & NSGA-II HV convergence |
-| `fig07_scalability_latency_throughput.png` | E5: Latency & throughput vs active agent count |
-| `fig08_communication_overhead_topology.png` | E5: Messages exchanged vs coordination topology |
-| `fig09_failure_recovery_rate.png` | E6: Controlled failure injection recovery rate |
-| `fig10_adversarial_robustness.png` | E7: Attack success rate & detection rate |
-| `fig11_generalization_seen_vs_unseen.png` | E8: Seen-ID vs Unseen-OOD generalization |
-| `fig12_statistical_effect_sizes.png` | Paired Cohen's d effect sizes vs B8-Full-IRIS |
+## E8: Seen-ID vs Held-Out OOD Generalization
 
-## Reproducibility — Live LLM Re-Run
+| Split | Mode | Correctness (95% CI) | Quality | Cost ($) | QCE | Composite |
+| :--- | :--- | :---: | ---: | ---: | ---: | ---: |
+| Seen-ID (test, n=48) | IRIS (Cold Start) | 0.833 [0.724, 0.943] | 0.894 | $0.06824 | 12.2 | 0.7873 |
+| Seen-ID (test, n=48) | IRIS (Experience-Guided) | 0.979 [0.937, 1.000] | 0.950 | $0.08924 | 11.0 | 0.8063 |
+| Unseen-OOD (held-out, n=32) | IRIS (Cold Start) | 0.938 [0.849, 1.000] | 0.928 | $0.11348 | 8.3 | 0.7611 |
+| Unseen-OOD (held-out, n=32) | IRIS (Experience-Guided) | 0.938 [0.849, 1.000] | 0.946 | $0.11529 | 8.1 | 0.7592 |
 
-To run against live configured LLM providers (e.g., Ollama, OpenAI, Anthropic, Google, NVIDIA):
-```bash
-python -m iris.experiments.ablation_progressive --benchmark custom --n-tasks 20 --results-path ./RESULT/live
-```
+## E9–E12 Validation Status
+
+- **E9 (Live Execution Validation):** `PENDING` — local Ollama offline; runnable via `python -m iris.experiments.e9_live_validation`.
+- **E10 (Empirical Optimizer Validation):** Quality Spearman ρ = `0.5119`, MAE = `0.0608` (see `RESULT/data/e10_optimizer_validation.csv`).
+- **E11 (Verification Validity):** See `RESULT/data/e11_verification_validity.csv` and `fig14_verification_validity.png`.
+- **E12 (Experience Transfer & Negative Transfer):** See `RESULT/data/e12_experience_transfer.csv` and `fig15_experience_transfer.png`.
+
+## Composite Weight Sensitivity Analysis
+
+| Weight Scheme (P/E/R/C) | Top-1 | Top-2 | B8 Rank | B7 Rank |
+| :--- | :--- | :--- | ---: | ---: |
+| Default (35/30/25/10) | B7-Experience-Aware (0.832) | B4-Comm-Aware (0.805) | 5 | 1 |
+| Equal (25/25/25/25) | B7-Experience-Aware (0.856) | B4-Comm-Aware (0.835) | 6 | 1 |
+| Quality-First (55/15/20/10) | B7-Experience-Aware (0.851) | B8-Full-IRIS (0.849) | 2 | 1 |
+| Cost-First (20/55/15/10) | B0-Single-LLM (0.836) | B7-Experience-Aware (0.791) | 10 | 2 |

@@ -1,0 +1,5 @@
+weight_scheme,top_1,top_1_score,top_2,top_2_score,b8_rank,b7_rank
+Default (35/30/25/10),B7-Experience-Aware,0.8321,B4-Comm-Aware,0.8054,5,1
+Equal (25/25/25/25),B7-Experience-Aware,0.856,B4-Comm-Aware,0.8352,6,1
+Quality-First (55/15/20/10),B7-Experience-Aware,0.8509,B8-Full-IRIS,0.849,2,1
+Cost-First (20/55/15/10),B0-Single-LLM,0.8363,B7-Experience-Aware,0.7912,10,2
