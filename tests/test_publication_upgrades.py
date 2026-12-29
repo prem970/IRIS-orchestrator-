@@ -186,3 +186,21 @@ def test_e4_distinct_optimizer_strategies():
     sigs_rs = {c.signature for c in r_rs.all_candidates}
     assert sigs_ws != sigs_rs
     assert sigs_nsga != sigs_rs
+
+
+def test_deterministic_code_and_math_verification():
+    from iris.verification.engine import deterministic_code_check, deterministic_math_check
+
+    code_ok = "```python\ndef add(a, b):\n    return a + b\n```"
+    r1 = deterministic_code_check(code_ok, unit_tests="assert add(2, 3) == 5\nassert add(-1, 1) == 0")
+    assert r1.passed is True
+    assert r1.strategy_used == "deterministic_code_tests"
+
+    code_bad = "```python\ndef add(a, b):\n    return a - b\n```"
+    r2 = deterministic_code_check(code_bad, unit_tests="assert add(2, 3) == 5")
+    assert r2.passed is False
+
+    m_ok = deterministic_math_check("Therefore the answer is FINAL_ANSWER: 15.30", expected=15.30)
+    assert m_ok.passed is True
+    m_bad = deterministic_math_check("FINAL_ANSWER: 19.0", expected=15.30)
+    assert m_bad.passed is False

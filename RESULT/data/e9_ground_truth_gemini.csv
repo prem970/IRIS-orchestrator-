@@ -1,0 +1,11 @@
+run_id,provider,model,task_id,task_type,gt_correct,verif_passed,verif_confidence,total_tokens,cost_usd,latency_s,agents,topology,rounds,recovery_attempts
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_math_01,math,1,1,1.0,63957,0.015837,120.1,"planner,verifier",star,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_math_02,math,1,1,1.0,56933,0.014536,160.38,"planner,verifier",star,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_math_03,math,1,1,1.0,52973,0.013991,157.85,"planner,verifier",star,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_math_04,math,1,1,1.0,58018,0.014387,131.46,"planner,verifier",star,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_math_05,math,1,1,1.0,56925,0.014419,116.8,"planner,verifier",star,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_code_01,code,1,1,1.0,98278,0.024253,167.13,"planner,coder,verifier",chain,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_code_02,code,1,1,1.0,102470,0.023745,238.72,"planner,coder,verifier",chain,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_code_03,code,0,1,0.7,24197,0.006538,612.51,"planner,coder,verifier",chain,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_code_04,code,0,1,0.7,220,0.00162,782.64,"planner,coder,verifier",chain,12,0
+gemini_oracle_v1,google,gemini-3.5-flash-lite,gt_code_05,code,0,1,0.7,220,0.00162,119.55,"planner,coder,verifier",chain,12,0
