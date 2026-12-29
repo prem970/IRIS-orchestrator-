@@ -170,10 +170,12 @@ class ExperienceStore:
         top_k: int = 5,
         exclude_task_ids: set[str] | None = None,
         allowed_splits: set[str] | None = None,
+        before_timestamp: float | None = None,
     ) -> list[tuple[OrchestrationTrace, float]]:
         """
         Cosine similarity search using stored task feature vectors.
-        Enforces leakage prevention via exclude_task_ids and allowed_splits.
+        Enforces leakage prevention via exclude_task_ids, allowed_splits,
+        and before_timestamp (excludes future observations).
         """
         if not self._traces:
             return []
@@ -187,6 +189,8 @@ class ExperienceStore:
             if trace.task_id in exclude:
                 continue
             if allowed_splits is not None and trace.split not in allowed_splits:
+                continue
+            if before_timestamp is not None and trace.created_at >= before_timestamp:
                 continue
             if not trace.task_features_vector:
                 continue

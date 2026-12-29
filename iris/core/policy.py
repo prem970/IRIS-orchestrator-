@@ -95,6 +95,11 @@ class IRISPolicy:
         )
         self.last_optimization: OptimizationResult | None = None
         self.last_retrieved_ids: list[str] = []
+        self.last_retrieved_splits: list[str] = []
+        self.last_retrieval_scores: list[float] = []
+        self.last_action_before_memory: dict[str, Any] = {}
+        self.last_action_after_memory: dict[str, Any] = {}
+        self.last_decision_changed_by_memory: bool = False
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -102,9 +107,12 @@ class IRISPolicy:
         self,
         task_state: TaskState,
         exclude_task_ids: set[str] | None = None,
+        allowed_splits: set[str] | None = None,
+        before_timestamp: float | None = None,
     ) -> OrchestrationAction:
         """
-        Main entry point: produce the next orchestration action.
+        Main entry point: produce the next orchestration action with strict
+        split/temporal leakage controls and before/after memory audit logging.
         """
         # 1. Encode the task
         features = self.encoder.encode(
@@ -112,13 +120,18 @@ class IRISPolicy:
             task_text=task_state.task_description,
             constraints=task_state.constraints,
         )
-        # Honor explicit task_type from TaskState when caller specifies one
         if task_state.task_type and task_state.task_type != "general" and features.task_type == "general":
             features.task_type = task_state.task_type
 
-        # 2. Retrieve similar past experiences (leakage-safe)
+        # 2. Retrieve similar past experiences (strictly leakage-safe)
         experiences: list[OrchestrationTrace] = []
         self.last_retrieved_ids = []
+        self.last_retrieved_splits = []
+        self.last_retrieval_scores = []
+        self.last_action_before_memory = {}
+        self.last_action_after_memory = {}
+        self.last_decision_changed_by_memory = False
+
         if (
             self.retriever is not None
             and self.config.use_experience
@@ -127,24 +140,45 @@ class IRISPolicy:
             try:
                 excl = set(exclude_task_ids or set())
                 excl.add(task_state.task_id)
-                experiences = await self.retriever.retrieve(
+                scored = await self.retriever.retrieve_scored(
                     features=features,
                     top_k=self.config.experience_top_k,
                     threshold=self.config.experience_similarity_threshold,
                     mode=self.config.retrieval_mode,
                     exclude_task_ids=excl,
+                    allowed_splits=allowed_splits,
+                    before_timestamp=before_timestamp,
                 )
-                self.last_retrieved_ids = [t.trace_id for t in experiences]
+                experiences = [t for t, _, _ in scored]
+                self.last_retrieved_ids = [t.trace_id for t, _, _ in scored]
+                self.last_retrieved_splits = [t.split for t, _, _ in scored]
+                self.last_retrieval_scores = [round(rscore, 4) for _, _, rscore in scored]
             except Exception as exc:
                 logger.warning("Experience retrieval failed: %s", exc)
 
-        # 3. Produce orchestration action
+        # 3. Produce orchestration action & measure real memory impact
         if self.config.joint_optimization and self.config.optimization_mode != "heuristic":
+            if experiences:
+                pre_action = await self._joint_optimize(task_state, features, [])
+                self.last_action_before_memory = pre_action.to_dict()
             action = await self._joint_optimize(task_state, features, experiences)
+            self.last_action_after_memory = action.to_dict()
+            if experiences and self.last_action_before_memory:
+                b = self.last_action_before_memory
+                a = self.last_action_after_memory
+                self.last_decision_changed_by_memory = (
+                    b.get("agent_composition", {}).get("roles") != a.get("agent_composition", {}).get("roles")
+                    or b.get("topology", {}).get("type") != a.get("topology", {}).get("type")
+                    or b.get("model_allocation") != a.get("model_allocation")
+                    or b.get("communication_policy", {}).get("mode") != a.get("communication_policy", {}).get("mode")
+                    or b.get("stopping_policy", {}).get("mode") != a.get("stopping_policy", {}).get("mode")
+                )
         elif self.config.joint_optimization:
             action = await self._joint_decide(task_state, features, experiences)
+            self.last_action_after_memory = action.to_dict()
         else:
             action = await self._independent_decide(task_state, features, experiences)
+            self.last_action_after_memory = action.to_dict()
 
         logger.info(
             "IRIS policy decided: agents=%s topology=%s mode=%s joint=%s",

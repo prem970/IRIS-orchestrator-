@@ -1,15 +1,19 @@
 """
-IRIS — Experience Retriever (Config A / B / C)
-Supports three auditable retrieval regimes for controlled research evaluation:
-  - none          (Config A): No experience memory
-  - semantic      (Config B): Ordinary similarity-only retrieval
+IRIS — Experience Retriever (Config A / B / C, Leakage-Safe)
+Supports three auditable retrieval regimes:
+  - none          (Config A): No experience memory (P@K / R@K reported as None / N/A)
+  - semantic      (Config B): Similarity-only retrieval
   - outcome_aware (Config C): Joint retrieval combining similarity, outcome utility,
-                              reliability/verification status, and leakage prevention
+                              verification reliability, error history, task compatibility,
+                              and strict split/temporal leakage prevention.
 """
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
+
+import numpy as np
 
 from iris.core.task_encoder import TaskFeatures
 from iris.memory.store import ExperienceStore
@@ -18,15 +22,60 @@ from iris.memory.trace import OrchestrationTrace
 logger = logging.getLogger(__name__)
 
 
-def precision_at_k(retrieved: list[OrchestrationTrace], target_task_type: str, k: int = 5) -> float:
+def _cosine_sim(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    va = np.asarray(a, dtype=np.float32)
+    vb = np.asarray(b, dtype=np.float32)
+    denom = float(np.linalg.norm(va) * np.linalg.norm(vb))
+    if denom < 1e-9:
+        return 0.0
+    return float(np.dot(va, vb) / denom)
+
+
+def is_trace_relevant(
+    trace: OrchestrationTrace,
+    query_features: TaskFeatures | None = None,
+    target_task_type: str | None = None,
+    sim_threshold: float = 0.60,
+) -> bool:
     """
-    Fraction of top-K retrieved experiences that are both task-relevant
-    (matching task_type) and successful (positively informative).
+    Documented multi-factor relevance criterion:
+      1. Task-family compatibility (matching task_type)
+      2. Feature/semantic similarity >= sim_threshold (when query_features given)
+      3. Positive outcome usefulness (success and composite_score >= 0.55)
     """
+    t_type = target_task_type or (query_features.task_type if query_features else "")
+    if trace.task_type != t_type:
+        return False
+    if query_features is not None and trace.task_features_vector:
+        sim = _cosine_sim(query_features.to_vector().tolist(), trace.task_features_vector)
+        if sim < sim_threshold:
+            return False
+    return bool(trace.success and trace.composite_score >= 0.55)
+
+
+def precision_at_k(
+    retrieved: list[OrchestrationTrace],
+    target_task_type: str,
+    k: int = 5,
+    query_features: TaskFeatures | None = None,
+    sim_threshold: float = 0.60,
+    retrieval_mode: str = "outcome_aware",
+) -> float | None:
+    """
+    Fraction of top-K retrieved experiences satisfying the multi-factor relevance criterion.
+    Returns None (N/A) when retrieval_mode == 'none' (no retrieval is NOT 0.0 precision).
+    """
+    if retrieval_mode == "none":
+        return None
     top = retrieved[:k]
     if not top:
         return 0.0
-    relevant = sum(1 for t in top if t.task_type == target_task_type and t.success)
+    relevant = sum(
+        1 for t in top
+        if is_trace_relevant(t, query_features=query_features, target_task_type=target_task_type, sim_threshold=sim_threshold)
+    )
     return relevant / len(top)
 
 
@@ -35,18 +84,27 @@ def recall_at_k(
     all_traces: list[OrchestrationTrace],
     target_task_type: str,
     exclude_task_ids: set[str] | None = None,
+    allowed_splits: set[str] | None = None,
     k: int = 5,
-) -> float:
+    query_features: TaskFeatures | None = None,
+    sim_threshold: float = 0.60,
+    retrieval_mode: str = "outcome_aware",
+) -> float | None:
     """
-    Fraction of all relevant successful traces captured in the top-K retrieved set.
+    Fraction of eligible relevant traces (strictly respecting allowed_splits & exclusions)
+    captured in the top-K retrieved set. Returns None (N/A) for Config A ('none').
     """
+    if retrieval_mode == "none":
+        return None
     excl = exclude_task_ids or set()
     all_relevant = [
         t for t in all_traces
-        if t.task_type == target_task_type and t.success and t.task_id not in excl
+        if t.task_id not in excl
+        and (allowed_splits is None or t.split in allowed_splits)
+        and is_trace_relevant(t, query_features=query_features, target_task_type=target_task_type, sim_threshold=sim_threshold)
     ]
     if not all_relevant:
-        return 0.0
+        return None
     retrieved_ids = {t.trace_id for t in retrieved[:k]}
     hits = sum(1 for t in all_relevant if t.trace_id in retrieved_ids)
     return hits / len(all_relevant)
@@ -54,32 +112,36 @@ def recall_at_k(
 
 class ExperienceRetriever:
     """
-    Leakage-safe experience retriever supporting semantic and outcome-aware modes.
+    Leakage-safe experience retriever supporting Config A/B/C with auditable scores.
     """
 
     def __init__(
         self,
         store: ExperienceStore,
-        alpha_sim: float = 0.45,
-        beta_outcome: float = 0.40,
+        alpha_sim: float = 0.35,
+        beta_outcome: float = 0.30,
         gamma_reliability: float = 0.15,
+        delta_compat: float = 0.20,
     ):
         self._store = store
         self.alpha_sim = alpha_sim
         self.beta_outcome = beta_outcome
         self.gamma_reliability = gamma_reliability
+        self.delta_compat = delta_compat
 
-    async def retrieve(
+    async def retrieve_scored(
         self,
         features: TaskFeatures,
         top_k: int = 5,
-        threshold: float = 0.65,
+        threshold: float = 0.60,
         mode: str = "outcome_aware",
         exclude_task_ids: set[str] | None = None,
         allowed_splits: set[str] | None = None,
-    ) -> list[OrchestrationTrace]:
+        before_timestamp: float | None = None,
+    ) -> list[tuple[OrchestrationTrace, float, float]]:
         """
-        Retrieve the top-K most relevant past experiences above the similarity threshold.
+        Return list of (trace, raw_similarity, ranking_score).
+        Strictly enforces exclude_task_ids, allowed_splits, and before_timestamp.
         """
         if mode == "none":
             return []
@@ -87,14 +149,14 @@ class ExperienceRetriever:
         excl = set(exclude_task_ids or set())
         excl.add(features.task_id)
 
-        # Fetch candidate pool larger than top_k for outcome-aware re-ranking
-        pool_size = top_k * 6 if mode == "outcome_aware" else top_k * 2
+        pool_size = top_k * 8 if mode == "outcome_aware" else top_k * 2
         if features.to_vector().sum() > 0:
             results = await self._store.search_by_vector(
                 feature_vector=features.to_vector().tolist(),
                 top_k=pool_size,
                 exclude_task_ids=excl,
                 allowed_splits=allowed_splits,
+                before_timestamp=before_timestamp,
             )
         else:
             raw = await self._store.search_by_text(query=features.raw_text, top_k=pool_size)
@@ -102,70 +164,59 @@ class ExperienceRetriever:
                 (t, s) for t, s in raw
                 if t.task_id not in excl
                 and (allowed_splits is None or t.split in allowed_splits)
+                and (before_timestamp is None or t.created_at < before_timestamp)
             ]
 
-        # Filter by similarity threshold
         filtered = [(trace, sim) for trace, sim in results if sim >= threshold]
         if not filtered:
             return []
 
         if mode == "semantic":
-            # Config B: Ordinary similarity-only ranking (no outcome awareness)
+            # Config B: Ordinary similarity-only ranking
             filtered.sort(key=lambda pair: pair[1], reverse=True)
-            selected = [trace for trace, _ in filtered[:top_k]]
-        else:
-            # Config C: Outcome-aware joint ranking
-            # score = alpha * similarity + beta * outcome_utility + gamma * reliability
-            scored: list[tuple[OrchestrationTrace, float]] = []
-            for trace, sim in filtered:
-                outcome_utility = (
-                    0.55 * float(trace.success)
-                    + 0.45 * float(trace.composite_score)
-                )
-                verif_bonus = 1.0 if trace.verification_passed is True else (0.5 if trace.verification_passed is None else 0.0)
-                reliability = 0.7 * verif_bonus + 0.3 * (1.0 / (1.0 + trace.error_count))
-                joint_score = (
-                    self.alpha_sim * sim
-                    + self.beta_outcome * outcome_utility
-                    + self.gamma_reliability * reliability
-                )
-                scored.append((trace, joint_score))
+            return [(t, float(sim), float(sim)) for t, sim in filtered[:top_k]]
 
-            scored.sort(key=lambda pair: pair[1], reverse=True)
-            selected = [trace for trace, _ in scored[:top_k]]
+        # Config C: Outcome-aware joint ranking with task compatibility & error penalty
+        scored: list[tuple[OrchestrationTrace, float, float]] = []
+        for trace, sim in filtered:
+            outcome_utility = 0.55 * float(trace.success) + 0.45 * float(trace.composite_score)
+            verif_bonus = (
+                1.0 if trace.verification_passed is True
+                else (0.5 if trace.verification_passed is None else 0.0)
+            )
+            error_decay = math.exp(-0.5 * int(getattr(trace, "error_count", 0)))
+            reliability = 0.65 * verif_bonus + 0.35 * error_decay
+            task_compat = 1.0 if trace.task_type == features.task_type else 0.45
 
-        logger.debug(
-            "Experience retrieval [%s]: %d candidates -> %d above %.2f -> %d returned",
-            mode, len(results), len(filtered), threshold, len(selected),
-        )
-        return selected
+            joint_score = (
+                self.alpha_sim * float(sim)
+                + self.beta_outcome * outcome_utility
+                + self.gamma_reliability * reliability
+                + self.delta_compat * task_compat
+            )
+            scored.append((trace, float(sim), float(joint_score)))
 
-    async def retrieve_with_scores(
+        scored.sort(key=lambda item: item[2], reverse=True)
+        return scored[:top_k]
+
+    async def retrieve(
         self,
         features: TaskFeatures,
         top_k: int = 5,
-        threshold: float = 0.65,
+        threshold: float = 0.60,
         mode: str = "outcome_aware",
         exclude_task_ids: set[str] | None = None,
         allowed_splits: set[str] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Return retrieved traces together with audit metadata (for logging/figures)."""
-        traces = await self.retrieve(
+        before_timestamp: float | None = None,
+    ) -> list[OrchestrationTrace]:
+        """Backward-compatible helper returning only traces."""
+        scored = await self.retrieve_scored(
             features=features,
             top_k=top_k,
             threshold=threshold,
             mode=mode,
             exclude_task_ids=exclude_task_ids,
             allowed_splits=allowed_splits,
+            before_timestamp=before_timestamp,
         )
-        return [
-            {
-                "trace_id": t.trace_id,
-                "task_id": t.task_id,
-                "task_type": t.task_type,
-                "success": t.success,
-                "composite_score": round(t.composite_score, 4),
-                "agents_used": t.agents_used,
-            }
-            for t in traces
-        ]
+        return [t for t, _, _ in scored]
