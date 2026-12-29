@@ -1,7 +1,7 @@
 # IRIS: Experience-Guided Multi-Objective Orchestration for Adaptive and Resource-Efficient Multi-Agent AI Systems
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-24%20passed-2EA44F)](#quick-start--reproduction)
+[![Tests](https://img.shields.io/badge/Tests-25%20passed-2EA44F)](#quick-start--reproduction)
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Optimizer](https://img.shields.io/badge/Optimizer-Discrete%20NSGA--II-0B5FA5)](#mathematical-formulation)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](#reproducibility--limitations)
@@ -163,11 +163,14 @@ Final validation & audit reports: [`RESULT/FINAL_RESEARCH_VALIDATION_REPORT.md`]
 | Sim-vs-Live Run 2 | Google `gemini-3.5-flash-lite` | `10/10` | *Quality MAE **`0.0633`*** | `$0.004–$0.028`/task | — | — | — |
 | Live Oracle v1 | Google `gemini-3.5-flash-lite` | `7/10` *(429 drop)* | `7/10` (`7/7` completed: 5/5 math, 2/2 code) | `$0.131` | `53.46` | `7/3/0/0` | `1.000` |
 | Live Oracle v1 *(12 rounds)* | NVIDIA `nemotron-3.5-super-vl-120b-a12b` | `3/10` *(DNS drop)* | `2/10` (`2/3` completed) | `$1.286` | `1.56` | `2/7/0/1` | `0.875` |
-| **Live Oracle v2 *(after fixes)*** | **NVIDIA `nemotron-3.5-super-vl-120b-a12b`** | **`10/10` (100%)** | **`6/10` (`4/5` code, `2/5` math)** | **`$0.394`** | **`15.23`** | **`2/0/4/4`** | **`0.000`** |
+| Live Oracle v2 *(fail-closed, capped rounds)* | NVIDIA `nemotron-3.5-super-vl-120b-a12b` | `10/10` (100%) | `6/10` (`4/5` code, `2/5` math) | `$0.394` | `15.23` | `2/0/4/4` | `0.000` |
+| **Live Oracle v3 *(deterministic verification in runtime)*** | **NVIDIA `nemotron-3.5-super-vl-120b-a12b`** | **`10/10` (100%)** | **`9/10` (`5/5` code, `4/5` math)** | **`$0.312`** | **`28.88`** | **`9/0/0/1`** | **`0.000`** |
 
-> **Live Testing Impact:** Fixing fail-open verification (`iris/verification/engine.py`) and capping runaway `max_rounds` (`iris/core/policy.py`) reduced live cost/tokens by **~10×**, eliminated all false acceptances (`FAR: 0.875 → 0.000`, precision **`1.000`**), and completed **10/10** live tasks cleanly. All 4 passing code tasks (`gt_code_01, 03, 04, 05`) were conservatively rejected by the LLM text judge (`FRR = 0.667`), motivating the newly added **deterministic AST/unit-test & numeric/symbolic verification** in `iris/verification/engine.py`.
+> **Live Testing Impact:**
+> 1. Fixing fail-open verification (`iris/verification/engine.py`) and capping runaway `max_rounds` (`iris/core/policy.py`) cut live cost/tokens by **~10×**, eliminated false acceptances (`FAR: 0.875 → 0.000`), and completed `10/10` tasks in v2 (`FRR = 0.667` under text-only LLM judge).
+> 2. Wiring **deterministic AST/unit-test & numeric/symbolic verification** directly into `IRISOrchestrator.run()` (`live_nvidia_v3`) eliminated both false acceptances **and** false rejections on the 10-task oracle (`TP=9, FP=0, FN=0, TN=1`, **`FAR = 0.000`, `FRR = 0.000`, `F1 = 1.000`**), improved ground-truth accuracy **`6/10 → 9/10`**, cut cost **`$0.394 → $0.312` (−20.9%)**, cut mean latency **`88.54s → 53.73s` (−39.3%)**, and lifted live QCE **`15.23 → 28.88` (+89.6%)**. Note: `n = 10` (`tn = 1`) is a pilot sample; larger external benchmarks (`GSM8K` / `HumanEval`) are still pending.
 >
-> **Provider-Separated Live CSVs:** [`e9_sim_vs_live_gemini.csv`](RESULT/data/e9_sim_vs_live_gemini.csv), [`e9_ground_truth_gemini.csv`](RESULT/data/e9_ground_truth_gemini.csv), [`e9_ground_truth_nvidia_v1.csv`](RESULT/data/e9_ground_truth_nvidia_v1.csv), [`e9_ground_truth_nvidia_v2.csv`](RESULT/data/e9_ground_truth_nvidia_v2.csv), [`e10b_live_optimizer_gemini.csv`](RESULT/data/e10b_live_optimizer_gemini.csv), [`e10b_live_optimizer_nvidia.csv`](RESULT/data/e10b_live_optimizer_nvidia.csv).
+> **Provider-Separated Live CSVs:** [`e9_sim_vs_live_gemini.csv`](RESULT/data/e9_sim_vs_live_gemini.csv), [`e9_ground_truth_gemini.csv`](RESULT/data/e9_ground_truth_gemini.csv), [`e9_ground_truth_nvidia_v1.csv`](RESULT/data/e9_ground_truth_nvidia_v1.csv), [`e9_ground_truth_nvidia_v2.csv`](RESULT/data/e9_ground_truth_nvidia_v2.csv), [`e9_ground_truth_nvidia_v3.csv`](RESULT/data/e9_ground_truth_nvidia_v3.csv), [`e10b_live_optimizer_gemini.csv`](RESULT/data/e10b_live_optimizer_gemini.csv), [`e10b_live_optimizer_nvidia.csv`](RESULT/data/e10b_live_optimizer_nvidia.csv).
 
 ### E10, E11 & E12: Optimizer Calibration, Verification Validity & Experience Transfer
 
@@ -244,14 +247,14 @@ cd IRIS-orchestrator-
 pip install -e ".[dev]"
 cp .env.example .env   # Fill in local keys; NEVER commit .env
 
-# Run unit tests (24 passed in ~13s; log saved to RESULT/data/pytest_run_log.txt)
+# Run unit tests (25 passed in ~8s; log saved to RESULT/data/pytest_run_log.txt)
 pytest tests/test_publication_upgrades.py tests/test_iris.py -k "not ExperienceStore" -v
 
 # Run full corrected E1–E8 & E10–E12 suite (regenerates RESULT/)
 python -u iris/experiments/run_publication_suite.py
 
 # Run live ground-truth oracle (5 exact math + 5 executable Python unit tests)
-python -u -m iris.experiments.e9_ground_truth_live --provider nvidia --out-dir ./RESULT/live_nvidia_v2 --n-tasks 10
+python -u -m iris.experiments.e9_ground_truth_live --provider nvidia --out-dir ./RESULT/live_nvidia_v3 --n-tasks 10
 ```
 
 ---
