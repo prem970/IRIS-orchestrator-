@@ -105,6 +105,8 @@ class IRISOrchestrator:
         allowed_splits: set[str] | None = None,
         persist_to_memory: bool | None = None,
         correctness_oracle: Callable[[str], bool] | None = None,
+        unit_tests: str | None = None,
+        expected_math: float | str | None = None,
         experiment_id: str = "",
         seed: int = 0,
     ) -> dict[str, Any]:
@@ -277,8 +279,18 @@ class IRISOrchestrator:
         judge_llm = self._router.get_provider(ModelTier.STRONG)
         verifier = VerificationEngine(action.verification_policy, judge_llm=judge_llm)
         t_ver = time.time()
-        verification = await verifier.verify(task, final_answer)
-        if action.verification_policy.enabled:
+        verification = await verifier.verify(
+            task,
+            final_answer,
+            task_type=task_type,
+            unit_tests=unit_tests,
+            expected_math=expected_math,
+            correctness_oracle=correctness_oracle,
+        )
+        if action.verification_policy.enabled and verification.strategy_used not in (
+            "deterministic_oracle", "deterministic_code_tests", "deterministic_code_ast",
+            "deterministic_math_numeric", "deterministic_math_sympy", "empty_check",
+        ):
             est_v_tok = max(120, len(task.split()) * 2 + len(final_answer.split()) * 2)
             ledger.record("verification", "verifier", ModelTier.STRONG, est_v_tok, 100, latency_s=time.time() - t_ver)
 
@@ -316,7 +328,14 @@ class IRISOrchestrator:
                 ledger.record("recovery", recovery_agent.role, r_tier, rp, rc, latency_s=time.time() - t_rec)
                 recovered_answer = rec_res.content
                 final_answer = rec_res.content
-                verification = await verifier.verify(task, final_answer)
+                verification = await verifier.verify(
+                    task,
+                    final_answer,
+                    task_type=task_type,
+                    unit_tests=unit_tests,
+                    expected_math=expected_math,
+                    correctness_oracle=correctness_oracle,
+                )
                 if verification.passed:
                     recovered = True
                     break

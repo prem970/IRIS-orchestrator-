@@ -204,3 +204,47 @@ def test_deterministic_code_and_math_verification():
     assert m_ok.passed is True
     m_bad = deterministic_math_check("FINAL_ANSWER: 19.0", expected=15.30)
     assert m_bad.passed is False
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_runtime_uses_deterministic_verification():
+    from iris.models.base import AbstractLLMProvider, LLMResponse
+    from iris.orchestrator import IRISOrchestrator
+
+    class _DummyLLM(AbstractLLMProvider):
+        provider_name = "dummy"
+        def model_name(self) -> str: return "dummy-math"
+        def estimate_cost(self, pt: int, ct: int) -> float: return 0.0
+        async def complete(self, prompt: str, max_tokens: int = 256, temperature: float = 0.0, stop=None) -> LLMResponse:
+            return LLMResponse(content="Result FINAL_ANSWER: 42", tokens_used=20, prompt_tokens=15, completion_tokens=5, model="dummy-math", provider="dummy", latency_seconds=0.01)
+
+    class _DummyRouter:
+        def __init__(self): self.llm = _DummyLLM()
+        def get_provider(self, tier): return self.llm
+
+    store = ExperienceStore(use_vector_db=False, persist_to_disk=False)
+    orch = IRISOrchestrator(
+        model_router=_DummyRouter(),
+        experience_store=store,
+        policy_config=PolicyConfig(max_agents=1, min_agents=1, joint_optimization=False, optimization_mode="heuristic", use_experience=False),
+        await_persistence=True,
+    )
+    res_ok = await orch.run(
+        task="Compute 6 * 7",
+        task_type="math",
+        expected_math=42.0,
+        split="test",
+        persist_to_memory=False,
+    )
+    assert res_ok["verification"]["strategy"] == "deterministic_math_numeric"
+    assert res_ok["verification"]["passed"] is True
+
+    res_fail = await orch.run(
+        task="Compute 6 * 8",
+        task_type="math",
+        expected_math=48.0,
+        split="test",
+        persist_to_memory=False,
+    )
+    assert res_fail["verification"]["strategy"] == "deterministic_math_numeric"
+    assert res_fail["verification"]["passed"] is False
