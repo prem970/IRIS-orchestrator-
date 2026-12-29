@@ -576,11 +576,13 @@ class IRISPolicy:
     ) -> StoppingPolicy:
         budget_remaining = 1.0 - (state.token_usage / max(resources.total_token_budget, 1))
         threshold = 0.10 + 0.15 * (1 - budget_remaining)
+        # Sensible bounded round cap (prevents runaway 12-round loops on live APIs)
+        max_rounds = 3 if features.complexity_estimate > 0.65 else 2
         return StoppingPolicy(
             mode=self.config.stopping_mode,
             gain_cost_threshold=min(threshold, 0.30),
-            confidence_threshold=0.85,
-            max_rounds=max(3, resources.total_token_budget // 5_000 + 2),
+            confidence_threshold=0.75,
+            max_rounds=max_rounds,
         )
 
     def _build_rationale(

@@ -110,7 +110,7 @@ class NVIDIAProvider(AbstractLLMProvider):
 
                     data = resp.json()
                     choice = data.get("choices", [{}])[0]
-                    content = choice.get("message", {}).get("content", "")
+                    content = choice.get("message", {}).get("content") or ""
                     usage = data.get("usage", {})
                     pt = usage.get("prompt_tokens", len(prompt.split()) * 4 // 3)
                     ct = usage.get("completion_tokens", len(content.split()) * 4 // 3)
