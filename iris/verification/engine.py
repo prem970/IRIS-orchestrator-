@@ -39,6 +39,13 @@ class VerificationEngine:
         answer: str,
         context: str = "",
     ) -> VerificationResult:
+        if not answer or not answer.strip() or answer.strip() == "No output generated.":
+            return VerificationResult(
+                passed=False, confidence=0.0,
+                strategy_used="empty_check",
+                feedback="Empty or missing agent output",
+                recovery_needed=True,
+            )
         if not self._policy.enabled:
             return VerificationResult(
                 passed=True, confidence=0.75,
@@ -96,9 +103,10 @@ class VerificationEngine:
             resp = await self._judge.complete(prompt, max_tokens=200)
             return self._parse_verdict(resp.content, "self_consistency")
         except Exception as exc:
-            return VerificationResult(passed=True, confidence=0.6,
+            return VerificationResult(passed=False, confidence=0.0,
                                       strategy_used="self_consistency",
-                                      feedback=f"LLM error: {exc}")
+                                      feedback=f"Verification failed (LLM error): {exc}",
+                                      recovery_needed=True)
 
     async def _cross_agent(self, task: str, answer: str, context: str) -> VerificationResult:
         """Have a verifier agent independently evaluate the answer."""
@@ -115,9 +123,10 @@ class VerificationEngine:
             resp = await self._judge.complete(prompt, max_tokens=300)
             return self._parse_verdict(resp.content, "cross_agent")
         except Exception as exc:
-            return VerificationResult(passed=True, confidence=0.65,
+            return VerificationResult(passed=False, confidence=0.0,
                                       strategy_used="cross_agent",
-                                      feedback=f"LLM error: {exc}")
+                                      feedback=f"Verification failed (LLM error): {exc}",
+                                      recovery_needed=True)
 
     async def _llm_judge(self, task: str, answer: str) -> VerificationResult:
         """LLM-judge evaluation of quality and correctness."""
@@ -134,9 +143,10 @@ class VerificationEngine:
             resp = await self._judge.complete(prompt, max_tokens=400)
             return self._parse_verdict(resp.content, "llm_judge")
         except Exception as exc:
-            return VerificationResult(passed=True, confidence=0.70,
+            return VerificationResult(passed=False, confidence=0.0,
                                       strategy_used="llm_judge",
-                                      feedback=f"LLM error: {exc}")
+                                      feedback=f"Verification failed (LLM error): {exc}",
+                                      recovery_needed=True)
 
     @staticmethod
     def _parse_verdict(text: str, strategy: str) -> VerificationResult:
