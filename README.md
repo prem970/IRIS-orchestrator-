@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/Tests-25%20passed-2EA44F)](#running-tests)
 [![Optimizer](https://img.shields.io/badge/Optimizer-NSGA--II%20%2B%20Pareto-0B5FA5)](#mathematical-formulation)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](#citation)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](#reproducibility--evaluation-protocol)
 
 **IRIS** is a research framework for **experience-guided, joint multi-objective orchestration** of adaptive multi-agent LLM systems. Rather than treating agent selection, topology, communication, model routing, tool access, resource budgeting, verification, and stopping as fixed rules or isolated heuristics, IRIS frames them as a single closed-loop optimization problem calibrated by outcome-aware experience memory.
 
@@ -21,7 +21,6 @@
 - [Supported Benchmarks & LLM Providers](#supported-benchmarks--llm-providers)
 - [Project Structure](#project-structure)
 - [Reproducibility & Evaluation Protocol](#reproducibility--evaluation-protocol)
-- [Citation](#citation)
 
 ---
 
@@ -294,18 +293,3 @@ IRIS/
 - Strict split separation (`train`, `val`, `test`, `ood_test`) prevents experience retrieval leakage.
 - Every stored trace records `task_features_vector`, `split`, `retrieved_trace_ids`, `verification_passed`, `recovery_attempts`, `cost_usd`, and `decision_changed_by_memory` for full auditability.
 - Exported LaTeX table: [`RESULT/latex_tables.tex`](RESULT/latex_tables.tex).
-
----
-
-## Citation
-
-```bibtex
-@misc{iris2026,
-  title  = {IRIS: Experience-Guided Multi-Objective Orchestration for Adaptive and
-            Resource-Efficient Multi-Agent AI Systems},
-  author = {IRIS Research Team},
-  year   = {2026},
-  url    = {https://github.com/prem970/IRIS-orchestrator-},
-  note   = {Research Framework and Reproducible Evaluation Suite}
-}
-```
