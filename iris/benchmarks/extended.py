@@ -129,9 +129,36 @@ def build_extended_benchmark(n_tasks: int = 160, seed: int = 42) -> list[Benchma
     cats = ["math", "code", "research", "web", "general"]
     weights = [0.25, 0.25, 0.20, 0.16, 0.14]
 
-    def _fmt(tpl: str, j: int) -> str:
-        pairs = [("BERT", "GPT"), ("REST", "GraphQL"), ("PPO", "GRPO"), ("Star", "Mesh"), ("RAG", "Fine-tuning")]
-        a, b = pairs[j % len(pairs)]
+    def _fmt(tpl: str, j: int, split_name: str = "train") -> str:
+        pairs_by_split = {
+            "train": [("BERT", "GPT"), ("REST", "GraphQL"), ("PPO", "GRPO"), ("Star", "Mesh"), ("RAG", "Fine-tuning")],
+            "val": [("T5", "LLaMA"), ("gRPC", "WebSocket"), ("DPO", "RLHF"), ("Chain", "Tree"), ("LoRA", "Adapter")],
+            "test": [("Mamba", "Transformer"), ("MQTT", "Kafka"), ("SAC", "TD3"), ("Ring", "Hierarchical"), ("Quantization", "Pruning")],
+            "ood_test": [("ESMFold", "AlphaFold2"), ("ColabFold", "RoseTTAFold"), ("OpenFold", "OmegaFold"), ("RFDiffusion", "Chroma")],
+        }
+        topics_by_split = {
+            "train": ["federated learning", "graph neural networks", "SQL query planners", "vector indexing", "KV cache compression"],
+            "val": ["edge inference scheduling", "event sourcing pipelines", "sparse MoE routing", "speculative decoding"],
+            "test": ["zero-knowledge rollups", "autonomous robotics planning", "homomorphic encryption", "climate PDE surrogates"],
+            "ood_test": ["protein folding homology", "smart-contract reentrancy", "Raft partition recovery", "portfolio tail risk"],
+        }
+        sys_by_split = {
+            "train": ["PostgreSQL", "Cassandra", "MongoDB"],
+            "val": ["CockroachDB", "Spanner", "DynamoDB"],
+            "test": ["TiDB", "FoundationDB", "ScyllaDB"],
+            "ood_test": ["Etcd", "ZooKeeper", "Consul"],
+        }
+        mech_by_split = {
+            "train": ["dropout", "label smoothing", "weight decay"],
+            "val": ["mixup", "spectral normalization", "cosine warmup"],
+            "test": ["stochastic depth", "sharpness-aware minimization", "grokking regularization"],
+            "ood_test": ["equivariant attention", "adversarial Lipschitz bounds"],
+        }
+        sp = split_name if split_name in pairs_by_split else "test"
+        a, b = pairs_by_split[sp][j % len(pairs_by_split[sp])]
+        topic = topics_by_split[sp][j % len(topics_by_split[sp])]
+        sys_name = sys_by_split[sp][j % len(sys_by_split[sp])]
+        mech = mech_by_split[sp][j % len(mech_by_split[sp])]
         return tpl.format(
             p=int(rng.integers(2000, 20000)), r=int(rng.integers(3, 15)),
             y=int(rng.integers(2, 10)), a=a, b=b,
@@ -142,9 +169,9 @@ def build_extended_benchmark(n_tasks: int = 160, seed: int = 42) -> list[Benchma
             side=int(rng.integers(10, 30)), d1=int(rng.integers(80, 200)),
             t1="1.5", d2=int(rng.integers(60, 150)), t2="2.0",
             cap=int(rng.integers(16, 256)), rate=int(rng.integers(10, 200)),
-            burst=int(rng.integers(5, 50)), sys="SQL/NoSQL", mech="dropout/LN",
-            topic="multi-agent LLM evaluation", ep=f"/v1/tasks/{j}",
-            mod=f"mod_{j}", mem=int(rng.integers(8, 80)),
+            burst=int(rng.integers(5, 50)), sys=sys_name, mech=mech,
+            topic=topic, ep=f"/v1/{sp}/{j}",
+            mod=f"{sp}_mod_{j}", mem=int(rng.integers(8, 80)),
         )
 
     idx = 0
@@ -153,11 +180,11 @@ def build_extended_benchmark(n_tasks: int = 160, seed: int = 42) -> list[Benchma
             cat = cats[int(rng.choice(len(cats), p=weights))]
             fam, tpl = _ID_TEMPLATES[cat][j % len(_ID_TEMPLATES[cat])]
             diff = float(rng.uniform(0.22, 0.78 if split == "train" else 0.84))
-            text = _fmt(tpl, idx)
+            text = _fmt(tpl, idx, split)
             if diff > 0.65:
-                text = f"Detailed multi-step task [{split}-{idx}]: " + text
+                text = f"Detailed multi-step {split} task #{idx}: " + text
             else:
-                text = f"Task [{split}-{idx}]: " + text
+                text = f"Scenario {split} #{idx}: " + text
             tasks.append(BenchmarkTask(
                 task_id=f"{split}_{cat}_{idx:03d}",
                 task=text,
@@ -174,7 +201,7 @@ def build_extended_benchmark(n_tasks: int = 160, seed: int = 42) -> list[Benchma
     for j in range(n_ood):
         cat, fam, tpl, req_tool, is_mh = _OOD_TEMPLATES[j % len(_OOD_TEMPLATES)]
         diff = float(rng.uniform(0.66, 0.96))
-        text = f"OOD held-out domain challenge [{j}]: " + _fmt(tpl, idx)
+        text = f"OOD held-out domain challenge #{j}: " + _fmt(tpl, idx, "ood_test")
         tasks.append(BenchmarkTask(
             task_id=f"ood_{fam}_{idx:03d}",
             task=text,
