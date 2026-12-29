@@ -53,7 +53,15 @@ class OrchestrationTrace:
     model_name: str = ""
     seed: int = 0
     retrieved_trace_ids: list[str] = field(default_factory=list)
+    retrieved_splits: list[str] = field(default_factory=list)
+    retrieval_scores: list[float] = field(default_factory=list)
+    action_before_memory: dict[str, Any] = field(default_factory=dict)
+    action_after_memory: dict[str, Any] = field(default_factory=dict)
     decision_changed_by_memory: bool = False
+    ground_truth_correct: bool | None = None
+    recovery_agent_role: str = ""
+    original_answer: str = ""
+    recovered_answer: str = ""
 
     # Metadata
     created_at: float = field(default_factory=time.time)
@@ -96,7 +104,15 @@ class OrchestrationTrace:
             "model_name": self.model_name,
             "seed": self.seed,
             "retrieved_trace_ids": self.retrieved_trace_ids,
+            "retrieved_splits": self.retrieved_splits,
+            "retrieval_scores": self.retrieval_scores,
+            "action_before_memory": self.action_before_memory,
+            "action_after_memory": self.action_after_memory,
             "decision_changed_by_memory": self.decision_changed_by_memory,
+            "ground_truth_correct": self.ground_truth_correct,
+            "recovery_agent_role": self.recovery_agent_role,
+            "original_answer": self.original_answer[:500],
+            "recovered_answer": self.recovered_answer[:500],
             "created_at": self.created_at,
             "variant": self.variant,
             "action": action_dict,
