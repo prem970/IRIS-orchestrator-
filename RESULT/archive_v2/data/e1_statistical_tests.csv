@@ -1,0 +1,12 @@
+family,system_a,system_b,metric,n_independent_tasks,n_seeds_aggregated,mean_a,mean_b,median_diff,iqr_diff,mean_diff,diff_ci95_low,diff_ci95_high,boot_ci95_low,boot_ci95_high,t_stat,t_pval,wilcoxon_stat,wilcoxon_pval,cohens_d,effect_magnitude,mcnemar_pval_binary,p_holm,significant_005,practical_sig
+primary_vs_b8,B8-Full-IRIS,B0-Single-LLM,composite_score,48,5,0.8048,0.7096,0.109,0.0806,0.0952,0.0786,0.1117,0.0792,0.1112,11.5798,2.288e-15,15.0,9.734e-13,1.6714,large,5.684e-14,1.071e-11,True,True
+primary_vs_b8,B8-Full-IRIS,B1-Fixed-MAS,composite_score,48,5,0.8048,0.715,0.0996,0.0756,0.0898,0.0681,0.1115,0.0689,0.1111,8.3194,8.534e-11,48.0,1.752e-10,1.2008,large,0.03125,1.226e-09,True,True
+primary_vs_b8,B8-Full-IRIS,B2-Dynamic-Team,composite_score,48,5,0.8048,0.715,0.0996,0.0756,0.0898,0.0681,0.1115,0.0689,0.1111,8.3194,8.534e-11,48.0,1.752e-10,1.2008,large,0.03125,1.226e-09,True,True
+primary_vs_b8,B8-Full-IRIS,B3-Dynamic-Topology,composite_score,48,5,0.8048,0.7206,0.094,0.0756,0.0842,0.0625,0.1059,0.0633,0.1056,7.8046,4.993e-10,67.0,1.55e-09,1.1265,large,0.03125,7.75e-09,True,True
+primary_vs_b8,B8-Full-IRIS,B4-Comm-Aware,composite_score,48,5,0.8048,0.7974,0.0039,0.0806,0.0074,-0.0144,0.0293,-0.013,0.0296,0.6854,0.4964,541.0,0.6363,0.0989,negligible,0.03125,1.0,False,False
+primary_vs_b8,B8-Full-IRIS,B5-Resource-Aware,composite_score,48,5,0.8048,0.7488,0.0717,0.0878,0.056,0.0368,0.0752,0.0381,0.0746,5.8654,4.3e-07,137.0,6.245e-07,0.8466,large,6.104e-05,2.498e-06,True,True
+primary_vs_b8,B8-Full-IRIS,B6-Verification-Aware,composite_score,48,5,0.8048,0.7974,0.0039,0.0806,0.0074,-0.0144,0.0293,-0.013,0.0296,0.6854,0.4964,541.0,0.6363,0.0989,negligible,0.03125,1.0,False,False
+primary_vs_b8,B8-Full-IRIS,B7-Experience-Aware,composite_score,48,5,0.8048,0.826,-0.0255,0.065,-0.0211,-0.042,-0.0003,-0.0405,-0.0006,-2.0411,0.04688,346.0,0.01232,-0.2946,small,0.125,0.03696,True,True
+primary_vs_b8,B8-Full-IRIS,B9-LangGraph-Sim,composite_score,48,5,0.8048,0.6992,0.1116,0.0918,0.1056,0.0824,0.1289,0.0839,0.1278,9.1359,5.444e-12,33.0,2.283e-11,1.3187,large,0.01562,1.826e-10,True,True
+primary_vs_b8,B8-Full-IRIS,B10-AutoGen-Sim,composite_score,48,5,0.8048,0.6715,0.1358,0.0944,0.1333,0.1096,0.157,0.1111,0.156,11.3076,5.24e-15,15.0,9.734e-13,1.6321,large,0.003906,1.071e-11,True,True
+primary_vs_b8,B8-Full-IRIS,B11-CrewAI-Sim,composite_score,48,5,0.8048,0.6802,0.1267,0.0901,0.1246,0.101,0.1482,0.1019,0.1473,10.6211,4.419e-14,19.0,2.181e-12,1.533,large,0.003906,1.963e-11,True,True

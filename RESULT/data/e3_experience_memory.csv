@@ -1,4 +1,4 @@
-config,retrieval_mode,success_rate,avg_quality,avg_cost_usd,avg_composite,precision_at_5,recall_at_5,repeated_failure_rate,decisions_changed_rate
-Config-A-No-Memory,none,0.9167,0.8958,0.068244,0.8006,N/A,N/A,0.0625,0.0
-Config-B-Semantic-Only,semantic,0.9375,0.9056,0.063479,0.7966,0.3208,0.2565,0.0417,0.9375
-Config-C-Outcome-Aware,outcome_aware,0.9792,0.9534,0.08924,0.8006,0.5208,0.4203,0.0208,0.8542
+config,retrieval_mode,n_tasks,n_seeds,success_rate,avg_quality,avg_cost_usd,avg_latency_s,avg_tokens,avg_messages,avg_composite,precision_at_5,recall_at_5,repeated_failure_rate,decisions_changed_rate
+Config-A-No-Memory,none,48,5,0.9125,0.9006,0.068244,12.67,11639.4,2.8,0.8093,N/A,N/A,0.05,0.0
+Config-B-Semantic-Only,semantic,48,5,0.8917,0.8862,0.063479,13.72,12505.4,5.3,0.7894,0.3208,0.2565,0.05,0.9375
+Config-C-Outcome-Aware,outcome_aware,48,5,0.9208,0.912,0.08924,13.59,14236.6,4.1,0.7849,0.5208,0.4203,0.05,0.8542

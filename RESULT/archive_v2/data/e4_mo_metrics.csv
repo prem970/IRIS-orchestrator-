@@ -1,0 +1,4 @@
+method,eval_budget,n_seeds,hv_3d_mean,hv_3d_std,hv_6d_mean,hv_6d_std,igd_3d_indep_mean,igd_3d_indep_std,avg_front_size
+Discrete NSGA-II (IRIS),64,5,0.7579,0.0412,0.6272,0.0398,0.0475,0.011,41.0
+Weighted Scalarization (RS),64,5,0.7313,0.0367,0.6172,0.0274,0.0431,0.006,41.8
+Random Search (Archive),64,5,0.7313,0.0367,0.6172,0.0274,0.0431,0.006,41.8

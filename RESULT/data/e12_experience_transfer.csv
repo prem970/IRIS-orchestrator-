@@ -1,6 +1,6 @@
-task_type,n_tasks,improved,unchanged,negative_transfer,negative_transfer_rate,mean_quality_delta
-code,19,3,16,0,0.0,0.0082
-general,10,8,2,0,0.0,0.0781
-math,22,13,6,3,0.1364,0.0339
-research,14,7,7,0,0.0,0.0422
-web,15,7,5,3,0.2,0.0221
+task_type,n_tasks,improved,unchanged,negative_transfer,negative_transfer_rate,mean_quality_delta,mean_cost_delta_usd
+code,19,2,15,2,0.1053,0.002,0.028737
+general,10,5,2,3,0.3,0.0305,0.012174
+math,22,7,6,9,0.4091,-0.0068,0.010408
+research,14,4,10,0,0.0,0.0175,-0.000871
+web,15,6,4,5,0.3333,-0.0036,0.01208
