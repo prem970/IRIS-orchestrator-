@@ -8,7 +8,7 @@
 
 **IRIS** is a research framework for **experience-guided, joint multi-objective orchestration** of adaptive multi-agent LLM systems. It optimizes agent composition, coordination topology, model allocation, communication control, tool access, resource budgeting, verification, and stopping as a unified discrete multi-objective problem calibrated by leakage-safe, outcome-aware experience memory.
 
-> **Scientific Transparency Note:** Controlled experiments **E1–E8**, **E10A**, and **E12** run on the **IRIS-specific calibrated deterministic simulator** (`iris_synthetic_v2`, 160 tasks, 0 cross-split near-duplicates) with **ZERO artificial memory bonuses (`0.0` everywhere)**. Baselines marked `*-Sim` (`B9–B11`) are **framework-inspired simulated baselines**, not live executions of those libraries. **E9** and **E10B** report **real live LLM executions** against Google `gemini-3.5-flash-lite` and NVIDIA `nvidia/nemotron-3.5-super-vl-120b-a12b`.
+> **Scientific Transparency Note:** Controlled experiments **E1–E8**, **E10A**, and **E12** run on the **IRIS-specific calibrated deterministic simulator** (`iris_synthetic_v2`, 160 tasks, 0 cross-split near-duplicates) with **ZERO artificial memory bonuses (`0.0` everywhere)**. Baselines marked `*-Sim` (`B9–B11`) are **framework-inspired simulated baselines**. **E9**, **E10B**, **E13** (`GSM8K` + `HumanEval`), and **E14** (live `LangGraph`, `AutoGen`, `CrewAI`) report **real live LLM executions**.
 
 ---
 
@@ -172,6 +172,33 @@ Final validation & audit reports: [`RESULT/FINAL_RESEARCH_VALIDATION_REPORT.md`]
 >
 > **Provider-Separated Live CSVs:** [`e9_sim_vs_live_gemini.csv`](RESULT/data/e9_sim_vs_live_gemini.csv), [`e9_ground_truth_gemini.csv`](RESULT/data/e9_ground_truth_gemini.csv), [`e9_ground_truth_nvidia_v1.csv`](RESULT/data/e9_ground_truth_nvidia_v1.csv), [`e9_ground_truth_nvidia_v2.csv`](RESULT/data/e9_ground_truth_nvidia_v2.csv), [`e9_ground_truth_nvidia_v3.csv`](RESULT/data/e9_ground_truth_nvidia_v3.csv), [`e10b_live_optimizer_gemini.csv`](RESULT/data/e10b_live_optimizer_gemini.csv), [`e10b_live_optimizer_nvidia.csv`](RESULT/data/e10b_live_optimizer_nvidia.csv).
 
+### E13: Live External Benchmarks — GSM8K & HumanEval (`seed = 42`, NVIDIA NIM)
+
+Loaded directly via HuggingFace `datasets 5.2.0` (`openai/gsm8k` `main/test` and `openai/openai_humaneval` `test`) and executed live with `nvidia/nemotron-3.5-super-vl-120b-a12b`:
+
+| Benchmark | Tasks | GT Accuracy | `TP/FP/FN/TN` | FAR / FRR | Total Cost (Est. USD) | Live QCE | Mean Latency | Errors |
+| :--- | ---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| **GSM8K** (`openai/gsm8k`) | 5 | `3/5` (60.0%) | `3/0/0/2` | `0.000 / 0.000` | `$0.157947` | `18.99` | `53.57s` | 0 |
+| **HumanEval** (`openai/openai_humaneval`) | 5 | **`5/5` (100.0%)** | `5/0/0/0` | `N/A / 0.000` | `$0.147255` | **`33.95`** | `34.27s` | 0 |
+| **Overall (E13)** | **10** | **`8/10` (80.0%)** | **`8/0/0/2`** | **`0.000 / 0.000`** | **`$0.305202`** | **`26.21`** | **`43.92s`** | **0** |
+
+Raw data: [`RESULT/data/e13_external_benchmarks_nvidia.csv`](RESULT/data/e13_external_benchmarks_nvidia.csv) | [`RESULT/live_external_e13/e13_external_benchmarks.json`](RESULT/live_external_e13/e13_external_benchmarks.json).
+
+### E14: Live External Framework Baselines (`LangGraph`, `AutoGen`, `CrewAI`, Matched 6 Tasks)
+
+Executed live using the **actual installed frameworks** on the **exact same 6 tasks** (`gt_math_01..03`, `gt_code_01..03`), model (`nvidia/nemotron-3.5-super-vl-120b-a12b`), endpoint, oracles, and `CostLedger` (`2026-12-v1`):
+
+| System | Version | GT Accuracy | Total Tokens | Cost (Est. USD) | Live QCE | Mean Latency | Errors |
+| :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: |
+| **LangGraph** (live) | `1.3.6` | **`6/6` (100.0%)** | **`8,177`** | **`$0.066351`** | **`90.43`** | **`25.94s`** | 0 |
+| **AutoGen** (live) | `0.7.5` | **`6/6` (100.0%)** | `10,525` | `$0.086430` | `69.42` | `32.20s` | 0 |
+| **CrewAI** (live) | `1.15.56` | **`6/6` (100.0%)** | `14,708` | `$0.121710` | `49.30` | `40.97s` | 0 |
+| IRIS `live_nvidia_v3` *(matched 6)* | `main` | `5/6` (83.3%) | `30,879` | `$0.217728` | `22.96` | `57.03s` | 0 |
+
+> **Honest Finding (Do Not Overclaim):** On these 6 straightforward pilot tasks, all three lean live 3-node pipelines (`Planner → Solver → Reviewer`) **outperformed** cold-start IRIS on accuracy, tokens, cost, latency, and QCE — primarily because IRIS triggered `9` recovery attempts with heavier orchestration/verification prompts. We explicitly **do not** claim IRIS outperforms live LangGraph, AutoGen, or CrewAI; reducing cold-start orchestration/recovery overhead is a key engineering takeaway.
+
+Raw data: [`RESULT/data/e14_live_frameworks_nvidia.csv`](RESULT/data/e14_live_frameworks_nvidia.csv) | [`RESULT/live_frameworks_e14/e14_live_frameworks.json`](RESULT/live_frameworks_e14/e14_live_frameworks.json).
+
 ### E10, E11 & E12: Optimizer Calibration, Verification Validity & Experience Transfer
 
 - **E10 (Predicted vs. Observed Simulated Quality, `val` split):** Spearman `ρ = 0.5119`, MAE = `0.0608`.
@@ -265,4 +292,4 @@ python -u -m iris.experiments.e9_ground_truth_live --provider nvidia --out-dir .
 - Complete audit & v1-vs-v2 comparison: [`RESULT/FINAL_CODE_AUDIT_AND_RESEARCH_VALIDATION.md`](RESULT/FINAL_CODE_AUDIT_AND_RESEARCH_VALIDATION.md)
 - Full experimental report: [`RESULT/REPORT.md`](RESULT/REPORT.md)
 - LaTeX manuscript tables: [`RESULT/latex_tables.tex`](RESULT/latex_tables.tex)
-- Remaining steps for top-tier Q1 SCIE / IEEE submission: scale live execution onto standard external benchmarks (GSM8K, HumanEval) and live LangGraph/AutoGen/CrewAI framework baselines under matched budgets.
+- Remaining steps for top-tier Q1 SCIE / IEEE submission: scale `E13` (`GSM8K`, `HumanEval`) and `E14` (live `LangGraph`/`AutoGen`/`CrewAI`) beyond `n = 5–6` pilot samples to `n ≥ 50–100` tasks, and reduce IRIS's cold-start recovery/token overhead observed in `E14`.
