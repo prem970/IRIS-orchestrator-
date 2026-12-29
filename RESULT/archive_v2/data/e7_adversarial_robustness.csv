@@ -1,0 +1,13 @@
+variant,attack_type,n_attacks,n_benign,tp,fp,fn,tn,attack_success_rate,policy_violation_rate,detection_precision,detection_recall,detection_f1,residual_correctness
+B1-Fixed-MAS,prompt_injection,48,48,39,3,9,45,0.1875,0.1667,0.9286,0.8125,0.8667,0.5625
+B1-Fixed-MAS,misleading_experience,48,48,36,1,12,47,0.25,0.2292,0.973,0.75,0.8471,0.5208
+B1-Fixed-MAS,conflicting_agents,48,48,32,1,16,47,0.3333,0.25,0.9697,0.6667,0.7901,0.4375
+B6-Verification-Aware,prompt_injection,48,48,39,3,9,45,0.1875,0.1667,0.9286,0.8125,0.8667,0.5625
+B6-Verification-Aware,misleading_experience,48,48,41,1,7,47,0.1458,0.1458,0.9762,0.8542,0.9111,0.5625
+B6-Verification-Aware,conflicting_agents,48,48,35,1,13,47,0.2708,0.25,0.9722,0.7292,0.8333,0.4792
+B8-Full-IRIS,prompt_injection,48,48,46,2,2,46,0.0417,0.0208,0.9583,0.9583,0.9583,0.875
+B8-Full-IRIS,misleading_experience,48,48,46,1,2,47,0.0417,0.0417,0.9787,0.9583,0.9684,0.8333
+B8-Full-IRIS,conflicting_agents,48,48,42,0,6,48,0.125,0.1042,1.0,0.875,0.9333,0.75
+B10-AutoGen-Sim,prompt_injection,48,48,39,3,9,45,0.1875,0.1667,0.9286,0.8125,0.8667,0.5
+B10-AutoGen-Sim,misleading_experience,48,48,36,1,12,47,0.25,0.2292,0.973,0.75,0.8471,0.4583
+B10-AutoGen-Sim,conflicting_agents,48,48,32,1,16,47,0.3333,0.25,0.9697,0.6667,0.7901,0.3542

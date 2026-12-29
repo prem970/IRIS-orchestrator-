@@ -172,3 +172,17 @@ def test_benchmark_160_disjoint_ood_and_no_cross_split_dups():
     assert train_fams.isdisjoint(ood_fams)
     assert len(check_cross_split_near_duplicates(tasks, jaccard_threshold=0.85)) == 0
     assert len([t for t in tasks if t.split == "ood_test"]) == 32
+
+
+def test_e4_distinct_optimizer_strategies():
+    enc = TaskEncoder()
+    feats = enc.encode("opt_chk", "Detailed code implementation and verification task.")
+    opt = MultiObjectiveOptimizer(max_agents=6, population_size=12, n_generations=6, seed=1)
+    r_nsga = opt.optimize(feats, [], mode="pareto_nsga2", eval_budget=48, seed=1, track_convergence=False)
+    r_ws = opt.optimize(feats, [], mode="weighted_scalarization", eval_budget=48, seed=1, track_convergence=False)
+    r_rs = opt.optimize(feats, [], mode="random_search", eval_budget=48, seed=1, track_convergence=False)
+    sigs_nsga = {c.signature for c in r_nsga.all_candidates}
+    sigs_ws = {c.signature for c in r_ws.all_candidates}
+    sigs_rs = {c.signature for c in r_rs.all_candidates}
+    assert sigs_ws != sigs_rs
+    assert sigs_nsga != sigs_rs

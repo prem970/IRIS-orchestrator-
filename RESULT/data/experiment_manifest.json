@@ -1,10 +1,11 @@
 {
-  "git_commit": "6e8e0f8",
+  "suite_version": "v3_no_artificial_bonus",
+  "git_commit": "12d6fc3",
   "python_version": "3.13.14",
   "os": "Windows-11-10.0.26300-SP0",
-  "timestamp": "2026-12-29T12:46:04+0530",
+  "timestamp": "2026-12-29T16:47:00+0530",
+  "artificial_memory_bonus": 0.0,
   "benchmark": "iris_synthetic_v2",
-  "n_total_tasks": 160,
   "splits": {
     "train": 56,
     "val": 24,
@@ -12,29 +13,32 @@
     "ood_test": 32
   },
   "cross_split_near_duplicates": 0,
-  "seeds_e1_e2": [
+  "seeds_e1_e2_e3": [
     11,
     22,
     33,
     44,
     55
   ],
-  "seeds_e4_optimizer": [
+  "seeds_e4": [
     1,
     2,
     3,
     4,
-    5
+    5,
+    6,
+    7,
+    8
   ],
-  "normalizer_fitted_on_train": {
+  "normalizer_train": {
     "cost_max_usd": 0.164433,
     "latency_max_s": 22.15,
     "messages_max": 13.8,
     "fitted_on_split": "train",
     "n_train_samples": 56
   },
-  "e10_quality_spearman_rho": 0.5119,
-  "e10_quality_mae": 0.0608,
-  "e9_live_validation": "PENDING",
-  "runtime_seconds": 293.68
+  "e10a_spearman_rho": 0.5089,
+  "e10a_quality_mae": 0.104,
+  "e9_live_rows": 44,
+  "runtime_s": 276.27
 }

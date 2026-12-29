@@ -857,18 +857,51 @@ class MultiObjectiveOptimizer:
                     m6 = np.vstack([c.objective.as_min_array_6d() for c in pareto_archive])
                     hv6 = compute_hypervolume(m6, ref_point=ref_6d, n_samples=1200, seed=run_seed)
                     conv_6d.append(max(conv_6d[-1], hv6) if conv_6d else hv6)
-        else:
-            # Equal-budget random search (for weighted_scalarization / random_search)
+        elif mode == "weighted_scalarization":
+            # Distinct multi-weight greedy scalarization search (same eval budget, NOT random search)
+            weight_sweep = [
+                ObjectiveWeights(0.15 + 0.40 * t, 0.15 + 0.15 * t, 0.15, 0.30 - 0.22 * t, 0.17 - 0.12 * t, 0.08)
+                for t in np.linspace(0.0, 1.0, 8)
+            ]
+            current = max(pop, key=lambda c: c.objective.scalarize(weight_sweep[0]))
+            step_i = 0
             tries = 0
-            while len(evaluated) < budget and tries < budget * 6:
+            while len(evaluated) < budget and tries < budget * 12:
                 tries += 1
-                cand = self._random_candidate(rng, domains)
+                w = weight_sweep[step_i % len(weight_sweep)]
+                # Greedy single-gene mutation neighbor of current incumbent for weight w
+                nbr = self.mutate(current, domains, rng)
+                if _eval_and_record(nbr):
+                    if nbr.objective.scalarize(w) >= current.objective.scalarize(w):
+                        current = nbr
+                    pareto_archive = self._update_archive(archive, [nbr])
+                    if len(evaluated) % max(4, pop_size // 2) == 0:
+                        step_i += 1
+                        current = max(evaluated, key=lambda c: c.objective.scalarize(weight_sweep[step_i % len(weight_sweep)]))
+                        if track_convergence:
+                            qcl_mat = np.vstack([c.objective.as_qcl_min_array() for c in pareto_archive])
+                            hv3 = compute_hypervolume(qcl_mat, ref_point=ref_3d, n_samples=1000, seed=run_seed)
+                            conv_3d.append(max(conv_3d[-1], hv3) if conv_3d else hv3)
+                            m6 = np.vstack([c.objective.as_min_array_6d() for c in pareto_archive])
+                            hv6 = compute_hypervolume(m6, ref_point=ref_6d, n_samples=1000, seed=run_seed)
+                            conv_6d.append(max(conv_6d[-1], hv6) if conv_6d else hv6)
+            n_gens_done = max(1, len(conv_3d))
+        else:
+            # Independent uniform random search maintaining its Pareto archive (distinct RNG stream)
+            rs_rng = np.random.default_rng(run_seed + 10_000)
+            tries = 0
+            while len(evaluated) < budget and tries < budget * 8:
+                tries += 1
+                cand = self._random_candidate(rs_rng, domains)
                 if _eval_and_record(cand):
                     pareto_archive = self._update_archive(archive, [cand])
                     if track_convergence and len(evaluated) % max(4, pop_size // 2) == 0:
                         qcl_mat = np.vstack([c.objective.as_qcl_min_array() for c in pareto_archive])
                         hv3 = compute_hypervolume(qcl_mat, ref_point=ref_3d, n_samples=1000, seed=run_seed)
                         conv_3d.append(max(conv_3d[-1], hv3) if conv_3d else hv3)
+                        m6 = np.vstack([c.objective.as_min_array_6d() for c in pareto_archive])
+                        hv6 = compute_hypervolume(m6, ref_point=ref_6d, n_samples=1000, seed=run_seed)
+                        conv_6d.append(max(conv_6d[-1], hv6) if conv_6d else hv6)
             n_gens_done = max(1, len(conv_3d))
 
         # Select final configuration
