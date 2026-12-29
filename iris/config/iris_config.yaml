@@ -1,0 +1,98 @@
+# ─── IRIS Configuration ──────────────────────────────────────────────────────
+
+iris:
+  version: "0.1.0"
+  primary_provider: "ollama"         # ollama | openai | anthropic | google
+  log_level: "INFO"
+  results_path: "./results"
+  experience_store_path: "./data/experience_store"
+
+# ─── Policy Settings ────────────────────────────────────────────────────────
+policy:
+  max_agents: 6                      # maximum agents per task
+  min_agents: 1
+  experience_top_k: 5                # retrieve top-K similar experiences
+  experience_similarity_threshold: 0.70
+  joint_optimization: true           # false → independent per-component optimization
+
+# ─── Agent Roles ────────────────────────────────────────────────────────────
+agents:
+  available_roles:
+    - planner
+    - researcher
+    - coder
+    - verifier
+    - summarizer
+    - critic
+
+# ─── Topology Templates ─────────────────────────────────────────────────────
+topology:
+  templates:
+    - star          # orchestrator-centric
+    - chain         # sequential pipeline
+    - mesh          # full peer-to-peer
+    - hierarchical  # multi-level
+
+# ─── Communication ──────────────────────────────────────────────────────────
+communication:
+  mode: "iris"      # full | static | iris
+  max_messages_per_round: 20
+  relevance_threshold: 0.60
+  prune_redundant: true
+
+# ─── Model Routing ──────────────────────────────────────────────────────────
+model_routing:
+  strategy: "iris"  # fixed | static | iris
+  complexity_thresholds:
+    simple: 0.3
+    medium: 0.6
+    complex: 0.85
+  model_tiers:
+    fast: "nemotron-3-super"
+    default: "nemotron-3-super"
+    strong: "nemotron-3-super"
+
+# ─── Verification ───────────────────────────────────────────────────────────
+verification:
+  strategies:
+    - self_consistency
+    - cross_agent
+    - llm_judge
+  self_consistency_samples: 3
+  confidence_threshold: 0.80
+  max_recovery_attempts: 2
+
+# ─── Stopping ───────────────────────────────────────────────────────────────
+stopping:
+  mode: "iris"     # fixed | confidence | iris
+  gain_cost_threshold: 0.15
+  confidence_threshold: 0.85
+  max_rounds: 10
+
+# ─── Memory ─────────────────────────────────────────────────────────────────
+memory:
+  embedding_model: "all-MiniLM-L6-v2"
+  max_traces: 10000
+  eviction_policy: "lru"
+
+# ─── Benchmarks ─────────────────────────────────────────────────────────────
+benchmarks:
+  gsm8k:
+    dataset: "openai/gsm8k"
+    split: "test"
+    max_samples: 100
+    metric: "exact_match"
+  humaneval:
+    dataset: "openai/openai_humaneval"
+    split: "test"
+    max_samples: 50
+    metric: "pass@1"
+  gaia:
+    dataset: "gaia-benchmark/GAIA"
+    split: "validation"
+    max_samples: 50
+    metric: "exact_match"
+  custom:
+    tasks_file: "./data/benchmarks/custom_tasks.json"
+    max_samples: 100
+    metric: "composite"
