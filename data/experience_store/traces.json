@@ -1,0 +1,683 @@
+[
+  {
+    "trace_id": "7bfe0160-2099-4464-a88e-a659dc30ee84",
+    "task_id": "02d36a75-d753-4678-8807-448c62cdf053",
+    "task_description": "hi",
+    "task_type": "general",
+    "success": true,
+    "quality_score": 0.6,
+    "total_tokens": 0,
+    "cost_usd": 0.0,
+    "latency_seconds": 36.862457275390625,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "summarizer"
+    ],
+    "rounds": 15,
+    "composite_score": -2.1427187143961595,
+    "reflection": "Task type: general\n\u2713 Task succeeded with composite score -2.143",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786529802.1127675,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "262cf4b9-3e78-4855-bdab-588004ae43a6",
+      "created_at": 1786529765.26409,
+      "rationale": "Task type: general | Complexity: 0.00\nAgents: ['planner', 'researcher', 'summarizer']\nTopology: star\nModels: {'planner': 'default', 'researcher': 'default', 'summarizer': 'fast'}\nVerification: ['self_consistency']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 0",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "summarizer"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "star",
+        "hub_agent": "planner",
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "summarizer": "fast"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "summarizer": [
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency"
+        ],
+        "confidence_threshold": 0.7503333333333333,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  },
+  {
+    "trace_id": "25ce2fff-22a7-4b79-b5fc-b7d264ac5517",
+    "task_id": "6e738fbe-2439-4e2b-9301-9ffed0a7be1e",
+    "task_description": "hi",
+    "task_type": "general",
+    "success": true,
+    "quality_score": 0.6,
+    "total_tokens": 0,
+    "cost_usd": 0.0,
+    "latency_seconds": 36.79182028770447,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "summarizer"
+    ],
+    "rounds": 15,
+    "composite_score": -2.1426598502397542,
+    "reflection": "Task type: general\n\u2713 Task succeeded with composite score -2.143",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786530795.729327,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "ccfdaaa9-0ab2-42b7-8a79-0676d2ebeaf3",
+      "created_at": 1786530758.9703124,
+      "rationale": "Task type: general | Complexity: 0.00\nAgents: ['planner', 'researcher', 'summarizer']\nTopology: star\nModels: {'planner': 'default', 'researcher': 'default', 'summarizer': 'fast'}\nVerification: ['self_consistency']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 1",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "summarizer"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "star",
+        "hub_agent": "planner",
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "summarizer": "fast"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "summarizer": [
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency"
+        ],
+        "confidence_threshold": 0.7503333333333333,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  },
+  {
+    "trace_id": "3f843b08-1c96-4327-a4a7-7844dc8ebc99",
+    "task_id": "9e0caf11-eca7-453e-899b-529bfbc579af",
+    "task_description": "Calculate compound interest: $10,000 principal at 6% annual rate for 5 years, compounded monthly. Show all steps.",
+    "task_type": "math",
+    "success": true,
+    "quality_score": 0.7,
+    "total_tokens": 0,
+    "cost_usd": 0.0,
+    "latency_seconds": 39.07833480834961,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "verifier"
+    ],
+    "rounds": 15,
+    "composite_score": -2.1340652790069585,
+    "reflection": "Task type: math\n\u2713 Task succeeded with composite score -2.134",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786530882.399413,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "e3c35f3d-e0fb-4112-a103-4c0a9028cc9c",
+      "created_at": 1786530843.322094,
+      "rationale": "Task type: math | Complexity: 0.06\nAgents: ['planner', 'researcher', 'verifier']\nTopology: chain\nModels: {'planner': 'default', 'researcher': 'default', 'verifier': 'strong'}\nVerification: ['self_consistency', 'llm_judge']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 0",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "verifier"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "chain",
+        "hub_agent": null,
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "verifier": "strong"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "verifier": [
+          "answer_checker",
+          "llm_judge",
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency",
+          "llm_judge"
+        ],
+        "confidence_threshold": 0.7556666666666667,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  },
+  {
+    "trace_id": "f90cbe70-b22f-47cb-8490-e9a5bc622a34",
+    "task_id": "1a750750-6fd3-4a6b-8190-bf22d6508cff",
+    "task_description": "Calculate compound interest: $10,000 principal at 6% annual rate for 5 years, compounded monthly. Show all steps.",
+    "task_type": "math",
+    "success": true,
+    "quality_score": 0.7,
+    "total_tokens": 0,
+    "cost_usd": 0.0,
+    "latency_seconds": 39.181657552719116,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "verifier"
+    ],
+    "rounds": 15,
+    "composite_score": -2.134151381293933,
+    "reflection": "Task type: math\n\u2713 Task succeeded with composite score -2.134",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786530903.0555484,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "6aff548b-4415-4338-8665-57752cef2155",
+      "created_at": 1786530863.8755255,
+      "rationale": "Task type: math | Complexity: 0.06\nAgents: ['planner', 'researcher', 'verifier']\nTopology: chain\nModels: {'planner': 'default', 'researcher': 'default', 'verifier': 'strong'}\nVerification: ['self_consistency', 'llm_judge']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 0",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "verifier"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "chain",
+        "hub_agent": null,
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "verifier": "strong"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "verifier": [
+          "answer_checker",
+          "llm_judge",
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency",
+          "llm_judge"
+        ],
+        "confidence_threshold": 0.7556666666666667,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  },
+  {
+    "trace_id": "56cc6742-f7a1-4cfd-beea-beb2a763b1fd",
+    "task_id": "e4309531-d649-46f3-9526-f41488d9843c",
+    "task_description": "Solve the system of linear equations: 3x + 2y - z = 1, x - y + 2z = 4, 2x + 3y + z = 5. Show the solution using Gaussian elimination.",
+    "task_type": "math",
+    "success": true,
+    "quality_score": 0.7,
+    "total_tokens": 973,
+    "cost_usd": 0.0,
+    "latency_seconds": 382.05612778663635,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "verifier"
+    ],
+    "rounds": 2,
+    "composite_score": 0.39655399999999985,
+    "reflection": "Task type: math\n\u2713 Task succeeded with composite score 0.397",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786611917.6792507,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "0a73e175-1aa7-4068-8e9e-270f2fe9e014",
+      "created_at": 1786611535.6687534,
+      "rationale": "Task type: math | Complexity: 0.16\nAgents: ['planner', 'researcher', 'verifier']\nTopology: chain\nModels: {'planner': 'default', 'researcher': 'default', 'verifier': 'strong'}\nVerification: ['self_consistency', 'llm_judge']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 0",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "verifier"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "chain",
+        "hub_agent": null,
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "verifier": "strong"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "verifier": [
+          "answer_checker",
+          "llm_judge",
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency",
+          "llm_judge"
+        ],
+        "confidence_threshold": 0.766,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  },
+  {
+    "trace_id": "6a3768a0-1c09-47a3-828b-f40764c2a008",
+    "task_id": "6b543342-bf7f-4e6d-843d-d3ed73f31ee8",
+    "task_description": "88+22",
+    "task_type": "general",
+    "success": true,
+    "quality_score": 1.0,
+    "total_tokens": 1176,
+    "cost_usd": 0.0,
+    "latency_seconds": 363.98928570747375,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "summarizer"
+    ],
+    "rounds": 3,
+    "composite_score": 0.22764799999999996,
+    "reflection": "Task type: general\n\u2713 Task succeeded with composite score 0.228",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786613936.791272,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "6be368ae-b265-45d6-810b-def294deda4f",
+      "created_at": 1786613572.8294673,
+      "rationale": "Task type: general | Complexity: 0.00\nAgents: ['planner', 'researcher', 'summarizer']\nTopology: star\nModels: {'planner': 'default', 'researcher': 'default', 'summarizer': 'fast'}\nVerification: ['self_consistency']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 0",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "summarizer"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "star",
+        "hub_agent": "planner",
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "summarizer": "fast"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "summarizer": [
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency"
+        ],
+        "confidence_threshold": 0.7503333333333333,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  },
+  {
+    "trace_id": "8332f616-96c5-4b88-bc4e-fa0a7306b1f1",
+    "task_id": "a0e74c39-f12d-4c0e-a148-f571b92b78c9",
+    "task_description": "Compare BERT and GPT architectures: explain their design choices, training objectives, and which tasks each excels at. Include concrete examples.",
+    "task_type": "research",
+    "success": true,
+    "quality_score": 0.6,
+    "total_tokens": 0,
+    "cost_usd": 0.0,
+    "latency_seconds": 3193.3778400421143,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "summarizer"
+    ],
+    "rounds": 15,
+    "composite_score": -2.2120000000000006,
+    "reflection": "Task type: research\n\u2713 Task succeeded with composite score -2.212",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786617868.3410168,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "7199f778-5b14-455d-a763-a6b2e94161c6",
+      "created_at": 1786614674.9614813,
+      "rationale": "Task type: research | Complexity: 0.07\nAgents: ['planner', 'researcher', 'summarizer']\nTopology: star\nModels: {'planner': 'default', 'researcher': 'default', 'summarizer': 'fast'}\nVerification: ['self_consistency']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 0",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "summarizer"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "star",
+        "hub_agent": "planner",
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "summarizer": "fast"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "summarizer": [
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency"
+        ],
+        "confidence_threshold": 0.7566666666666667,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  },
+  {
+    "trace_id": "a9c6012f-2f3f-41a1-8a8c-a810570a2885",
+    "task_id": "d0f291a9-02af-4fd0-a3ed-ff52dd0e8d29",
+    "task_description": "Compare BERT and GPT architectures: explain their design choices, training objectives, and which tasks each excels at. Include concrete examples.",
+    "task_type": "research",
+    "success": true,
+    "quality_score": 0.6,
+    "total_tokens": 612,
+    "cost_usd": 0.0,
+    "latency_seconds": 3162.2200467586517,
+    "total_messages": 0,
+    "agents_used": [
+      "planner",
+      "researcher",
+      "summarizer"
+    ],
+    "rounds": 15,
+    "composite_score": -2.2132240000000003,
+    "reflection": "Task type: research\n\u2713 Task succeeded with composite score -2.213",
+    "lessons_learned": [
+      "Task was efficiently solved \u2014 this configuration is token-efficient"
+    ],
+    "created_at": 1786618061.0518148,
+    "variant": "B8-Full-IRIS",
+    "action": {
+      "action_id": "0591f59f-0282-4f42-9adf-b0410c361c95",
+      "created_at": 1786614898.8314514,
+      "rationale": "Task type: research | Complexity: 0.07\nAgents: ['planner', 'researcher', 'summarizer']\nTopology: star\nModels: {'planner': 'default', 'researcher': 'default', 'summarizer': 'fast'}\nVerification: ['self_consistency']\nStopping: iris (threshold=0.10)\nExperiences retrieved: 0",
+      "agent_composition": {
+        "roles": [
+          "planner",
+          "researcher",
+          "summarizer"
+        ],
+        "count": 3
+      },
+      "topology": {
+        "type": "star",
+        "hub_agent": "planner",
+        "edge_count": 2
+      },
+      "model_allocation": {
+        "planner": "default",
+        "researcher": "default",
+        "summarizer": "fast"
+      },
+      "communication_policy": {
+        "mode": "iris",
+        "max_messages": 12,
+        "relevance_threshold": 0.5
+      },
+      "tool_allocation": {
+        "planner": [
+          "task_decomposer",
+          "context_store"
+        ],
+        "researcher": [
+          "web_search",
+          "document_reader",
+          "context_store"
+        ],
+        "summarizer": [
+          "context_store"
+        ]
+      },
+      "resource_allocation": {
+        "total_token_budget": 50000,
+        "max_latency_seconds": 120.0,
+        "cost_limit_usd": 1.0
+      },
+      "verification_policy": {
+        "strategies": [
+          "self_consistency"
+        ],
+        "confidence_threshold": 0.7566666666666667,
+        "enabled": true
+      },
+      "stopping_policy": {
+        "mode": "iris",
+        "gain_cost_threshold": 0.1,
+        "max_rounds": 15
+      }
+    }
+  }
+]
