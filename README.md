@@ -148,21 +148,25 @@ All 12 publication-ready 300-DPI figures are stored in [`RESULT/figures/`](RESUL
 | :---: | :---: |
 | ![E1 Baseline Success Rate](RESULT/figures/fig01_baseline_success_rate.png) | ![E1 Cost and Latency](RESULT/figures/fig02_cost_and_latency_comparison.png) |
 
-| Progressive Ablation (E2) | Experience Memory (E3) |
+| QCE & Composite Score (E1) | Progressive Ablation (E2) |
 | :---: | :---: |
-| ![E2 Progressive Ablation](RESULT/figures/fig04_progressive_ablation.png) | ![E3 Experience Memory](RESULT/figures/fig05_experience_memory_comparison.png) |
+| ![E1 QCE and Composite](RESULT/figures/fig03_qce_and_composite.png) | ![E2 Progressive Ablation](RESULT/figures/fig04_progressive_ablation.png) |
 
-| Pareto Front & Convergence (E4) | Failure Recovery (E6) |
+| Experience Memory Ablation (E3) | Pareto Front & Convergence (E4) |
 | :---: | :---: |
-| ![E4 Pareto Front](RESULT/figures/fig06_pareto_front_and_convergence.png) | ![E6 Failure Recovery](RESULT/figures/fig09_failure_recovery_rate.png) |
+| ![E3 Experience Memory](RESULT/figures/fig05_experience_memory_comparison.png) | ![E4 Pareto Front](RESULT/figures/fig06_pareto_front_and_convergence.png) |
 
-Additional figures in [`RESULT/figures/`](RESULT/figures/):
-- `fig03_qce_and_composite.png` — QCE & composite multi-objective comparison
-- `fig07_scalability_latency_throughput.png` — Latency & throughput vs agent count (E5)
-- `fig08_communication_overhead_topology.png` — Messages vs topology (E5)
-- `fig10_adversarial_robustness.png` — Attack success & detection rates (E7)
-- `fig11_generalization_seen_vs_unseen.png` — Seen-ID vs Unseen-OOD generalization (E8)
-- `fig12_statistical_effect_sizes.png` — Paired Cohen's *d* effect sizes vs `B8-Full-IRIS`
+| Latency & Throughput Scaling (E5) | Communication Overhead vs Topology (E5) |
+| :---: | :---: |
+| ![E5 Scalability Latency and Throughput](RESULT/figures/fig07_scalability_latency_throughput.png) | ![E5 Communication Overhead](RESULT/figures/fig08_communication_overhead_topology.png) |
+
+| Failure Recovery Rate (E6) | Adversarial Robustness (E7) |
+| :---: | :---: |
+| ![E6 Failure Recovery](RESULT/figures/fig09_failure_recovery_rate.png) | ![E7 Adversarial Robustness](RESULT/figures/fig10_adversarial_robustness.png) |
+
+| Seen-ID vs Unseen-OOD Generalization (E8) | Statistical Effect Sizes (Cohen's d) |
+| :---: | :---: |
+| ![E8 Generalization](RESULT/figures/fig11_generalization_seen_vs_unseen.png) | ![Statistical Effect Sizes](RESULT/figures/fig12_statistical_effect_sizes.png) |
 
 ---
 
