@@ -1,12 +1,14 @@
 """
-IRIS — Main Orchestrator
-The top-level runtime that coordinates all IRIS components for a single task.
+IRIS — Main Orchestrator (Hardened Runtime)
+Coordinates: Policy -> Agent Team -> Communication -> Verification/Recovery -> Stopping -> Memory
 
-Publication-hardened updates:
-  - Actual prompt/completion token tracking & model-tier cost estimation
-  - Integrated RecoveryOrchestrator loop when verification fails
-  - Deterministic persistence option (await_persistence) to avoid race conditions
-  - Full audit metadata (retrieved trace IDs, recovery attempts, error counts, split)
+Corrections applied:
+  - End-to-end split/temporal leakage prevention (passes allowed_splits to policy)
+  - Shared versioned CostLedger covering agent, verification, and recovery calls
+  - Separate ground_truth_correct (via optional correctness_oracle) vs verification_passed
+  - Specialist recovery agent selection (no blind team[-1] assignment)
+  - Original & recovered answer preservation
+  - Safe awaited/barrier persistence with asyncio.Lock
 """
 from __future__ import annotations
 
@@ -14,11 +16,12 @@ import asyncio
 import logging
 import time
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from iris.agents.selector import AgentSelector
 from iris.communication.controller import CommunicationController
 from iris.communication.message import Message
+from iris.core.cost_accounting import CostLedger
 from iris.core.objectives import MultiObjectiveScorer, TaskMetrics
 from iris.core.orchestration import ModelTier, TaskState
 from iris.core.policy import IRISPolicy, PolicyConfig
@@ -35,12 +38,20 @@ from iris.verification.recovery import RecoveryOrchestrator
 
 logger = logging.getLogger(__name__)
 
-# Default USD per 1K tokens when a provider does not implement estimate_cost
-DEFAULT_TIER_COST_PER_1K = {
-    ModelTier.FAST: 0.0005,
-    ModelTier.DEFAULT: 0.0020,
-    ModelTier.STRONG: 0.0080,
-}
+
+def _select_recovery_agent(team: list[Any], task_type: str) -> Any:
+    """Choose the best specialist agent for recovery rather than blindly picking team[-1]."""
+    preferred_order = {
+        "code": ["coder", "verifier", "planner"],
+        "math": ["verifier", "critic", "planner"],
+        "research": ["researcher", "critic", "summarizer", "planner"],
+        "web": ["researcher", "verifier", "planner"],
+    }.get(task_type, ["critic", "verifier", "researcher", "planner"])
+    role_map = {a.role: a for a in team}
+    for role in preferred_order:
+        if role in role_map:
+            return role_map[role]
+    return team[0]
 
 
 class IRISOrchestrator:
@@ -56,7 +67,7 @@ class IRISOrchestrator:
         policy_config: PolicyConfig | None = None,
         variant: str = "B8-Full-IRIS",
         event_callback: Any = None,
-        await_persistence: bool = False,
+        await_persistence: bool = True,
     ):
         self._router = model_router or ModelRouter()
         self._store = experience_store or ExperienceStore()
@@ -65,6 +76,8 @@ class IRISOrchestrator:
         self._variant = variant
         self._event_callback = event_callback
         self._await_persistence = await_persistence
+        self._persist_lock = asyncio.Lock()
+        self._pending_tasks: set[asyncio.Task] = set()
 
         default_llm = self._router.get_provider(ModelTier.DEFAULT)
         self._policy = IRISPolicy(
@@ -76,7 +89,11 @@ class IRISOrchestrator:
         self._reflection_engine = ReflectionEngine(llm=default_llm)
         self._recovery = RecoveryOrchestrator()
 
-    # ── Public API ────────────────────────────────────────────────────────────
+    async def flush_persistence(self) -> None:
+        """Await all pending background trace persistence tasks."""
+        if self._pending_tasks:
+            await asyncio.gather(*list(self._pending_tasks), return_exceptions=True)
+            self._pending_tasks.clear()
 
     async def run(
         self,
@@ -85,21 +102,31 @@ class IRISOrchestrator:
         constraints: dict[str, Any] | None = None,
         task_id: str | None = None,
         split: str = "train",
+        allowed_splits: set[str] | None = None,
+        persist_to_memory: bool | None = None,
+        correctness_oracle: Callable[[str], bool] | None = None,
         experiment_id: str = "",
         seed: int = 0,
     ) -> dict[str, Any]:
         """
-        Execute a task through the full IRIS pipeline.
-        Returns result dict with answer, metrics, verification, orchestration, and trace metadata.
+        Execute a task through the full IRIS pipeline with strict leakage controls.
         """
         task_id = task_id or str(uuid.uuid4())
         constraints = constraints or {}
         t_start = time.time()
+        ledger = CostLedger()
 
-        logger.info("IRIS starting task %s [%s]", task_id, task_type)
-        await self._emit("task_started", {"task_id": task_id, "task": task[:200]})
+        # Default leakage-safe split policy: evaluation splits may ONLY retrieve from train
+        if allowed_splits is None:
+            effective_allowed_splits = {"train"} if split in ("val", "test", "ood_test") else {"train"}
+        else:
+            effective_allowed_splits = set(allowed_splits)
+        # Never persist test / ood_test observations into retrieval store unless caller explicitly opts in
+        should_persist = (split == "train") if persist_to_memory is None else bool(persist_to_memory)
 
-        # ── 1. Build task state ───────────────────────────────────────────────
+        logger.info("IRIS starting task %s [%s | split=%s]", task_id, task_type, split)
+        await self._emit("task_started", {"task_id": task_id, "task": task[:200], "split": split})
+
         state = TaskState(
             task_id=task_id,
             task_description=task,
@@ -107,8 +134,13 @@ class IRISOrchestrator:
             constraints=constraints,
         )
 
-        # ── 2. Policy decides orchestration action ────────────────────────────
-        action = await self._policy.decide(state)
+        # ── Policy decides orchestration action (strict split + temporal gate) ──
+        action = await self._policy.decide(
+            state,
+            exclude_task_ids={task_id},
+            allowed_splits=effective_allowed_splits,
+            before_timestamp=t_start,
+        )
         retrieved_ids = list(self._policy.last_retrieved_ids)
         await self._emit("policy_decided", {
             "task_id": task_id,
@@ -117,7 +149,6 @@ class IRISOrchestrator:
             "rationale": action.rationale,
         })
 
-        # ── 3. Build agent team ───────────────────────────────────────────────
         selector = AgentSelector(self._router)
         team = selector.build_team(
             composition=action.agent_composition,
@@ -126,19 +157,12 @@ class IRISOrchestrator:
             token_budgets=action.resource_allocation.per_agent_budgets,
         )
 
-        # ── 4. Build communication infrastructure ─────────────────────────────
         graph = AgentGraph.from_config(action.topology, [a.agent_id for a in team])
         comm = CommunicationController(action.communication_policy, graph)
-
-        # ── 5. Build stopping controller ──────────────────────────────────────
         stopper = StoppingController(action.stopping_policy, self._scorer)
 
-        # ── 6. Multi-round execution loop ─────────────────────────────────────
         results: list[dict[str, Any]] = []
         prev_metrics: TaskMetrics | None = None
-        final_answer = ""
-        total_tokens = 0
-        total_cost_usd = 0.0
         total_messages = 0
         error_count = 0
 
@@ -146,16 +170,16 @@ class IRISOrchestrator:
             state.current_round = round_num
             round_results = []
             round_tokens = 0
-
             await self._emit("round_started", {"task_id": task_id, "round": round_num})
 
             context = {
                 "previous_results": results,
                 "task_plan": results[0]["content"] if results else "",
             }
-
-            agent_tasks = [agent.execute(task, context, round_num) for agent in team]
-            agent_results = await asyncio.gather(*agent_tasks, return_exceptions=True)
+            agent_results = await asyncio.gather(
+                *[agent.execute(task, context, round_num) for agent in team],
+                return_exceptions=True,
+            )
 
             for agent, result in zip(team, agent_results):
                 if isinstance(result, Exception):
@@ -168,16 +192,15 @@ class IRISOrchestrator:
                 provider = self._router.get_provider(tier)
                 prompt_tok = int(result.tokens_used * 0.65)
                 comp_tok = int(result.tokens_used - prompt_tok)
+                prov_cost = None
                 if hasattr(provider, "estimate_cost"):
-                    call_cost = float(provider.estimate_cost(prompt_tok, comp_tok))
-                else:
-                    call_cost = (result.tokens_used / 1000.0) * DEFAULT_TIER_COST_PER_1K.get(tier, 0.002)
-                if call_cost <= 0.0 and result.tokens_used > 0:
-                    call_cost = (result.tokens_used / 1000.0) * DEFAULT_TIER_COST_PER_1K.get(tier, 0.002)
-
-                total_cost_usd += call_cost
+                    try:
+                        c_val = float(provider.estimate_cost(prompt_tok, comp_tok))
+                        prov_cost = c_val if c_val > 0 else None
+                    except Exception:
+                        prov_cost = None
+                entry = ledger.record("agent", agent.role, tier, prompt_tok, comp_tok, prov_cost)
                 round_tokens += result.tokens_used
-                total_tokens += result.tokens_used
 
                 round_results.append({
                     "role": result.role,
@@ -185,10 +208,9 @@ class IRISOrchestrator:
                     "content": result.content,
                     "confidence": result.confidence,
                     "tokens": result.tokens_used,
-                    "cost_usd": call_cost,
+                    "cost_usd": entry.cost_usd,
                 })
 
-                # Route messages between agents
                 for other_agent in team:
                     if other_agent.agent_id != agent.agent_id:
                         msg = Message(
@@ -200,29 +222,25 @@ class IRISOrchestrator:
                             round_num=round_num,
                             relevance_score=result.confidence,
                         )
-                        delivered = await comm.send(msg)
-                        if delivered:
+                        if await comm.send(msg):
                             total_messages += 1
                             other_agent.receive_message(msg)
 
             results.extend(round_results)
-
             await self._emit("round_completed", {
-                "task_id": task_id,
-                "round": round_num,
-                "agent_results": round_results,
-                "tokens": round_tokens,
+                "task_id": task_id, "round": round_num,
+                "agent_results": round_results, "tokens": round_tokens,
             })
 
-            state.token_usage = total_tokens
+            state.token_usage = ledger.total_tokens
             state.elapsed_seconds = time.time() - t_start
             comm_stats = comm.stats()
 
             current_metrics = TaskMetrics(
                 task_id=task_id,
                 success=len(round_results) > 0,
-                total_tokens=total_tokens,
-                cost_usd=total_cost_usd,
+                total_tokens=ledger.total_tokens,
+                cost_usd=ledger.total_cost_usd,
                 latency_seconds=state.elapsed_seconds,
                 total_messages=total_messages,
                 communication_density=comm_stats["communication_density"],
@@ -244,27 +262,30 @@ class IRISOrchestrator:
                 tokens_this_round=round_tokens,
             )
             prev_metrics = current_metrics
-
             if stop:
-                logger.info("IRIS stopping after round %d: %s", round_num, reason)
                 await self._emit("stopping", {"task_id": task_id, "reason": reason, "round": round_num})
                 break
 
-        # ── 7. Extract final answer ───────────────────────────────────────────
         summarizer_results = [r for r in results if r["role"] == "summarizer"]
-        if summarizer_results:
-            final_answer = summarizer_results[-1]["content"]
-        elif results:
-            final_answer = results[-1]["content"]
-        else:
-            final_answer = "No output generated."
+        original_answer = (
+            summarizer_results[-1]["content"] if summarizer_results
+            else (results[-1]["content"] if results else "No output generated.")
+        )
+        final_answer = original_answer
 
-        # ── 8. Verification & Recovery Loop ───────────────────────────────────
+        # ── Verification & Specialist Recovery Loop ───────────────────────────
         judge_llm = self._router.get_provider(ModelTier.STRONG)
         verifier = VerificationEngine(action.verification_policy, judge_llm=judge_llm)
+        t_ver = time.time()
         verification = await verifier.verify(task, final_answer)
+        if action.verification_policy.enabled:
+            est_v_tok = max(120, len(task.split()) * 2 + len(final_answer.split()) * 2)
+            ledger.record("verification", "verifier", ModelTier.STRONG, est_v_tok, 100, latency_s=time.time() - t_ver)
+
         recovery_attempts = 0
         recovered = False
+        recovery_agent_role = ""
+        recovered_answer = ""
 
         while (
             verification.recovery_needed
@@ -280,16 +301,20 @@ class IRISOrchestrator:
                 attempt=recovery_attempts,
             )
             recovery_attempts += 1
-            recovery_agent = team[-1]
+            recovery_agent = _select_recovery_agent(team, task_type)
+            recovery_agent_role = recovery_agent.role
             try:
+                t_rec = time.time()
                 rec_res = await recovery_agent.execute(
                     f"{task}\n\n{correction}",
                     {"previous_results": results},
                     state.current_round + recovery_attempts,
                 )
-                total_tokens += rec_res.tokens_used
-                tier = action.model_allocation.get(recovery_agent.role)
-                total_cost_usd += (rec_res.tokens_used / 1000.0) * DEFAULT_TIER_COST_PER_1K.get(tier, 0.002)
+                r_tier = action.model_allocation.get(recovery_agent.role)
+                rp = int(rec_res.tokens_used * 0.65)
+                rc = int(rec_res.tokens_used - rp)
+                ledger.record("recovery", recovery_agent.role, r_tier, rp, rc, latency_s=time.time() - t_rec)
+                recovered_answer = rec_res.content
                 final_answer = rec_res.content
                 verification = await verifier.verify(task, final_answer)
                 if verification.passed:
@@ -299,28 +324,24 @@ class IRISOrchestrator:
                 logger.warning("Recovery attempt %d failed: %s", recovery_attempts, exc)
                 error_count += 1
 
+        # Separate ground-truth correctness from verifier approval
+        ground_truth_correct: bool | None = (
+            bool(correctness_oracle(final_answer)) if correctness_oracle is not None else None
+        )
+        task_success = ground_truth_correct if ground_truth_correct is not None else verification.passed
         state.verification_passed = verification.passed
-        await self._emit("verification_complete", {
-            "task_id": task_id,
-            "passed": verification.passed,
-            "confidence": verification.confidence,
-            "strategy": verification.strategy_used,
-            "recovery_attempts": recovery_attempts,
-            "recovered": recovered,
-        })
 
-        # ── 9. Compute final metrics ───────────────────────────────────────────
         total_latency = time.time() - t_start
         comm_stats = comm.stats()
 
         final_metrics = TaskMetrics(
             task_id=task_id,
-            success=verification.passed,
+            success=task_success,
             quality_score=verification.confidence,
-            total_tokens=total_tokens,
-            prompt_tokens=int(total_tokens * 0.65),
-            completion_tokens=int(total_tokens * 0.35),
-            cost_usd=total_cost_usd,
+            total_tokens=ledger.total_tokens,
+            prompt_tokens=ledger.total_prompt_tokens,
+            completion_tokens=ledger.total_completion_tokens,
+            cost_usd=ledger.total_cost_usd,
             latency_seconds=total_latency,
             total_messages=comm_stats["total_messages"],
             redundant_messages=comm_stats["pruned_messages"],
@@ -333,10 +354,14 @@ class IRISOrchestrator:
             recovered=recovered,
             error_count=error_count,
             variant=self._variant,
+            extra={
+                "ground_truth_correct": ground_truth_correct,
+                "cost_ledger": ledger.to_summary(),
+                "recovery_agent_role": recovery_agent_role,
+            },
         )
         self._scorer.score(final_metrics)
 
-        # ── 10. Store experience trace ────────────────────────────────────────
         encoder = TaskEncoder()
         features = encoder.encode(task_id, task, constraints)
 
@@ -365,34 +390,52 @@ class IRISOrchestrator:
             experiment_id=experiment_id,
             seed=seed,
             retrieved_trace_ids=retrieved_ids,
-            decision_changed_by_memory=bool(retrieved_ids),
+            retrieved_splits=list(self._policy.last_retrieved_splits),
+            retrieval_scores=list(self._policy.last_retrieval_scores),
+            action_before_memory=dict(self._policy.last_action_before_memory),
+            action_after_memory=dict(self._policy.last_action_after_memory),
+            decision_changed_by_memory=bool(self._policy.last_decision_changed_by_memory),
+            ground_truth_correct=ground_truth_correct,
+            recovery_agent_role=recovery_agent_role,
+            original_answer=original_answer,
+            recovered_answer=recovered_answer,
             variant=self._variant,
         )
 
-        if self._await_persistence:
-            await self._reflect_and_store(trace)
-        else:
-            asyncio.create_task(self._reflect_and_store(trace))
+        if should_persist:
+            if self._await_persistence:
+                await self._reflect_and_store(trace)
+            else:
+                bg = asyncio.create_task(self._reflect_and_store(trace))
+                self._pending_tasks.add(bg)
+                bg.add_done_callback(self._pending_tasks.discard)
 
         await self._emit("task_completed", {
             "task_id": task_id,
             "success": final_metrics.success,
+            "ground_truth_correct": ground_truth_correct,
+            "verification_passed": verification.passed,
             "composite_score": final_metrics.composite_score,
-            "tokens": total_tokens,
+            "tokens": ledger.total_tokens,
             "latency": total_latency,
         })
 
         return {
             "task_id": task_id,
             "answer": final_answer,
+            "original_answer": original_answer,
+            "recovered_answer": recovered_answer,
             "success": final_metrics.success,
+            "ground_truth_correct": ground_truth_correct,
             "metrics": final_metrics,
+            "cost_ledger": ledger.to_summary(),
             "verification": {
                 "passed": verification.passed,
                 "confidence": verification.confidence,
                 "strategy": verification.strategy_used,
                 "feedback": verification.feedback,
                 "recovery_attempts": recovery_attempts,
+                "recovery_agent_role": recovery_agent_role,
                 "recovered": recovered,
             },
             "orchestration": {
@@ -403,6 +446,8 @@ class IRISOrchestrator:
             },
             "communication": comm_stats,
             "retrieved_trace_ids": retrieved_ids,
+            "retrieved_splits": list(self._policy.last_retrieved_splits),
+            "decision_changed_by_memory": bool(self._policy.last_decision_changed_by_memory),
             "trace_id": trace.trace_id,
         }
 
@@ -414,8 +459,9 @@ class IRISOrchestrator:
                 pass
 
     async def _reflect_and_store(self, trace: Any) -> None:
-        try:
-            reflected_trace = await self._reflection_engine.reflect(trace)
-            await self._store.add(reflected_trace)
-        except Exception as exc:
-            logger.warning("Background experience reflection failed: %s", exc)
+        async with self._persist_lock:
+            try:
+                reflected_trace = await self._reflection_engine.reflect(trace)
+                await self._store.add(reflected_trace)
+            except Exception as exc:
+                logger.warning("Experience reflection/persistence failed: %s", exc)
