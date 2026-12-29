@@ -138,10 +138,14 @@ class ExperienceRetriever:
         exclude_task_ids: set[str] | None = None,
         allowed_splits: set[str] | None = None,
         before_timestamp: float | None = None,
+        require_same_task_type: bool = False,
+        min_composite_score: float = 0.0,
     ) -> list[tuple[OrchestrationTrace, float, float]]:
         """
         Return list of (trace, raw_similarity, ranking_score).
         Strictly enforces exclude_task_ids, allowed_splits, and before_timestamp.
+        Supports optional task-family gating (`require_same_task_type`) and
+        quality-confidence gating (`min_composite_score`) to reduce negative transfer.
         """
         if mode == "none":
             return []
@@ -167,7 +171,12 @@ class ExperienceRetriever:
                 and (before_timestamp is None or t.created_at < before_timestamp)
             ]
 
-        filtered = [(trace, sim) for trace, sim in results if sim >= threshold]
+        filtered = [
+            (trace, sim) for trace, sim in results
+            if sim >= threshold
+            and (not require_same_task_type or trace.task_type == features.task_type)
+            and float(getattr(trace, "composite_score", 0.0)) >= min_composite_score
+        ]
         if not filtered:
             return []
 

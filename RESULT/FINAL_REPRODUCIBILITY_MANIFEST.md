@@ -1,31 +1,23 @@
-# IRIS — Final Reproducibility Manifest (Suite v3)
+# IRIS — Final Reproducibility Manifest (Synced)
 
-- **Working Branch:** `fix/final-research-validation`
-- **Base Commit:** `12d6fc33744587898b4503a0c452800b695a3e93`
-- **Suite Version:** `v3_no_artificial_bonus`
-- **Artificial Memory Bonus:** `0.0` (removed from E1, E2a, E2b, E3, E6, E8, E10A, E12)
+- **Branch:** `fix/targeted-10-fixes` (branched from `main` at `af14e69`)
+- **Suite Version:** `v3_no_artificial_bonus` + targeted 10 fixes
+- **Artificial Memory Bonus:** `0.0` everywhere
+- **CI Workflow:** `.github/workflows/ci.yml` (secret pattern scan + pytest)
 - **OS / Runtime:** Windows, Python `3.13.14`
-- **Benchmark:** `iris_synthetic_v2` (`160` tasks: `train=56, val=24, test=48, ood_test=32`; cross-split near-duplicates at Jaccard ≥ 0.85: `0`)
-- **Seeds (E1, E2a, E2b, E3):** `[11, 22, 33, 44, 55]` (aggregated per task → `N = 48` independent tasks)
-- **Seeds (E4 Optimizers):** `[1, 2, 3, 4, 5, 6, 7, 8]` (equal budget: `64` evaluations)
-- **Train-Fitted ObjectiveNormalizer:** `{"cost_max_usd": 0.164433, "latency_max_s": 22.15, "messages_max": 13.8, "fitted_on_split": "train", "n_train_samples": 56}`
-- **Pricing Version:** `2026-12-v1` (estimated, USD, `iris/core/cost_accounting.py`)
-- **Real Live E9 Providers:**
-  - Google `gemini-3.5-flash-lite` (`RESULT/live/`)
-  - NVIDIA `nvidia/nemotron-3.5-super-vl-120b-a12b` (`RESULT/live_nvidia/`, `RESULT/live_nvidia_v2/`)
-- **Preserved Historical Archives:** `RESULT/archive_v1/`, `RESULT/archive_v2/`
-
-## Exact Verification & Reproduction Commands
-
-```powershell
-$env:PYTHONPATH="d:\prem\Priyanka\IRIS"
-
-# Unit tests (23 passed, 2 slow ChromaDB tests deselected)
-python -m pytest tests/test_publication_upgrades.py tests/test_iris.py -k "not ExperienceStore" -v
-
-# Final zero-bonus suite v3 (276.3s)
-python -u iris/experiments/run_publication_suite.py
-
-# Live ground-truth oracle (requires active provider key in env)
-python -u -m iris.experiments.e9_ground_truth_live --provider nvidia --out-dir ./RESULT/live_nvidia_v2 --n-tasks 10
-```
+- **Test Execution Log:** `RESULT/data/pytest_run_log.txt` (`24 passed, 2 deselected in 13.13s`)
+- **Benchmark:** `iris_synthetic_v2` (`160` tasks: `train=56, val=24, test=48, ood_test=32`; cross-split near-dups: `0`)
+- **E2b Clarity:** `n_independent_tasks=48`, `n_seeds=5`, `n_executions=240` (stats strictly aggregated per task)
+- **Separated E9 / E10B Provider CSVs:**
+  - `RESULT/data/e9_sim_vs_live_gemini.csv`
+  - `RESULT/data/e9_ground_truth_gemini.csv`
+  - `RESULT/data/e9_ground_truth_nvidia_v1.csv`
+  - `RESULT/data/e9_ground_truth_nvidia_v2.csv`
+  - `RESULT/data/e10b_live_optimizer_gemini.csv` (task-aggregated across repeated runs)
+  - `RESULT/data/e10b_live_optimizer_nvidia.csv` (real live measurements only)
+- **Paired Statistical Tables:**
+  - `RESULT/data/e3_statistical_tests.csv`
+  - `RESULT/data/e4_statistical_tests.csv`
+  - `RESULT/data/e12_statistical_tests.csv` (val-tuned `require_same=True, min_composite=0.72` frozen before `test+ood`)
+- **Important Disclosure:** `B9-LangGraph-Sim`, `B10-AutoGen-Sim`, and `B11-CrewAI-Sim` remain framework-inspired simulated baselines; do **not** claim superiority over actual LangGraph/AutoGen/CrewAI libraries without live framework runs.
+- **Security:** Zero API keys found in tracked files. Owner must still rotate previously exposed `NVIDIA_API_KEY` and `GOOGLE_API_KEY`.
