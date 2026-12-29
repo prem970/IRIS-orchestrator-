@@ -1,7 +1,8 @@
 # IRIS: Experience-Guided Multi-Objective Orchestration for Adaptive and Resource-Efficient Multi-Agent AI Systems
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-23%20passed-2EA44F)](#quick-start--reproduction)
+[![Tests](https://img.shields.io/badge/Tests-24%20passed-2EA44F)](#quick-start--reproduction)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Optimizer](https://img.shields.io/badge/Optimizer-Discrete%20NSGA--II-0B5FA5)](#mathematical-formulation)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](#reproducibility--limitations)
 
@@ -92,13 +93,18 @@ Final validation & audit reports: [`RESULT/FINAL_RESEARCH_VALIDATION_REPORT.md`]
 | `LOO: -Adaptive-Stop` | 0.887 | 0.7239 | **+0.0610** | [+0.045, +0.077] | 8.51e-07 | **+1.103** | Yes |
 | `LOO: -MO-Optimizer` | 0.779 | 0.7974 | -0.0125 | [-0.029, +0.005] | 2.44e-01 | -0.208 | No |
 
-### E3: Experience Memory Study (Zero Artificial Bonus, 5 Seeds)
+### E3: Experience Memory Study (Zero Artificial Bonus, `N = 48` Tasks × 5 Seeds = 240 Execs)
 
 | Config | Mode | Correctness | Quality | P@5 | R@5 | Repeat Fail | Decisions Changed | Composite |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Config-A-No-Memory` | `none` | 0.912 | 0.901 | N/A | N/A | 0.050 | 0.000 | **0.8093** |
 | `Config-B-Semantic-Only` | `semantic` | 0.892 | 0.886 | 0.3208 | 0.2565 | 0.050 | 0.938 | 0.7894 |
 | **`Config-C-Outcome-Aware`** | `outcome_aware` | **0.921** | **0.912** | **0.5208** | **0.4203** | 0.050 | 0.854 | 0.7849 |
+
+*Paired statistical tests ([`e3_statistical_tests.csv`](RESULT/data/e3_statistical_tests.csv), Holm-Bonferroni, `N = 48` independent tasks):*
+- `C` vs `A` **correctness:** `+0.0083`, `p_holm = 0.6292` (**not significant**), `d = +0.206`
+- `C` vs `A` **composite:** `-0.0244`, `p_holm = 4.30e-05` (**significant**, `d = -0.817` — higher cost traded for correctness)
+- `C` vs `B` **correctness:** `+0.0292`, `p_holm = 1.000` (**not significant**)
 
 ### E4: Distinct Equal-Budget Optimizers (`budget = 64`, 8 Seeds, Independent Reference Front)
 
@@ -107,6 +113,8 @@ Final validation & audit reports: [`RESULT/FINAL_RESEARCH_VALIDATION_REPORT.md`]
 | **Discrete NSGA-II (IRIS)** | **0.7470 ± 0.0450** | 0.6257 ± 0.0332 | 0.0518 | 40.8 | **0.102** |
 | Multi-Weight Greedy Scalarization | 0.7158 ± 0.0440 | **0.6427 ± 0.0434** | **0.0441** | 36.9 | 0.211 |
 | Independent Random Search | 0.7156 ± 0.0384 | 0.6159 ± 0.0338 | 0.0523 | 42.4 | 0.253 |
+
+*Paired statistical tests ([`e4_statistical_tests.csv`](RESULT/data/e4_statistical_tests.csv), 8 seeds):* No pairwise `HV-3D`, `HV-6D`, or `IGD-3D` difference reaches significance after Holm-Bonferroni (`p_holm = 1.00`). NSGA-II trends higher on `HV-3D` (`d = +0.597` vs Greedy WS) and runs **`>2×` faster**; Greedy WS trends higher on `HV-6D` and lower on `IGD-3D`.
 
 ### E5: Scalability Summary (Simulated, 1–12 Agents)
 
@@ -157,7 +165,9 @@ Final validation & audit reports: [`RESULT/FINAL_RESEARCH_VALIDATION_REPORT.md`]
 | Live Oracle v1 *(12 rounds)* | NVIDIA `nemotron-3.5-super-vl-120b-a12b` | `3/10` *(DNS drop)* | `2/10` (`2/3` completed) | `$1.286` | `1.56` | `2/7/0/1` | `0.875` |
 | **Live Oracle v2 *(after fixes)*** | **NVIDIA `nemotron-3.5-super-vl-120b-a12b`** | **`10/10` (100%)** | **`6/10` (`4/5` code, `2/5` math)** | **`$0.394`** | **`15.23`** | **`2/0/4/4`** | **`0.000`** |
 
-> **Live Testing Impact:** Fixing fail-open verification (`iris/verification/engine.py`) and capping runaway `max_rounds` (`iris/core/policy.py`) reduced live cost/tokens by **~10×**, eliminated all false acceptances (`FAR: 0.875 → 0.000`, precision **`1.000`**), and completed **10/10** live tasks cleanly. All 4 passing code tasks (`gt_code_01, 03, 04, 05`) were conservatively rejected by the LLM text judge (`FRR = 0.667`), confirming why deterministic executable oracles are essential alongside LLM verifiers. Raw files: [`RESULT/live/`](RESULT/live/), [`RESULT/live_nvidia/`](RESULT/live_nvidia/), [`RESULT/live_nvidia_v2/`](RESULT/live_nvidia_v2/).
+> **Live Testing Impact:** Fixing fail-open verification (`iris/verification/engine.py`) and capping runaway `max_rounds` (`iris/core/policy.py`) reduced live cost/tokens by **~10×**, eliminated all false acceptances (`FAR: 0.875 → 0.000`, precision **`1.000`**), and completed **10/10** live tasks cleanly. All 4 passing code tasks (`gt_code_01, 03, 04, 05`) were conservatively rejected by the LLM text judge (`FRR = 0.667`), motivating the newly added **deterministic AST/unit-test & numeric/symbolic verification** in `iris/verification/engine.py`.
+>
+> **Provider-Separated Live CSVs:** [`e9_sim_vs_live_gemini.csv`](RESULT/data/e9_sim_vs_live_gemini.csv), [`e9_ground_truth_gemini.csv`](RESULT/data/e9_ground_truth_gemini.csv), [`e9_ground_truth_nvidia_v1.csv`](RESULT/data/e9_ground_truth_nvidia_v1.csv), [`e9_ground_truth_nvidia_v2.csv`](RESULT/data/e9_ground_truth_nvidia_v2.csv), [`e10b_live_optimizer_gemini.csv`](RESULT/data/e10b_live_optimizer_gemini.csv), [`e10b_live_optimizer_nvidia.csv`](RESULT/data/e10b_live_optimizer_nvidia.csv).
 
 ### E10, E11 & E12: Optimizer Calibration, Verification Validity & Experience Transfer
 
@@ -172,6 +182,8 @@ Final validation & audit reports: [`RESULT/FINAL_RESEARCH_VALIDATION_REPORT.md`]
 | `math` | 22 | 7 | 6 | 9 | -0.0068 | +0.010408 |
 | `research` | 14 | 4 | 10 | 0 | +0.0175 | -0.000871 |
 | `web` | 15 | 6 | 4 | 5 | -0.0036 | +0.012080 |
+
+*Val-tuned family/confidence gating ([`e12_statistical_tests.csv`](RESULT/data/e12_statistical_tests.csv), tuned on `val` only → `require_same_task_type=True, min_composite=0.72`, frozen before `test+ood`, `N = 80` tasks × 5 seeds):* `+0.0078` quality (`0.9265` vs `0.9187`, 95% CI `[-0.0006, +0.0174]`, `p_holm = 0.3069`, **not significant**).
 
 ### Composite Weight Sensitivity Analysis
 
@@ -232,7 +244,7 @@ cd IRIS-orchestrator-
 pip install -e ".[dev]"
 cp .env.example .env   # Fill in local keys; NEVER commit .env
 
-# Run unit tests (22 passed in ~3s)
+# Run unit tests (24 passed in ~13s; log saved to RESULT/data/pytest_run_log.txt)
 pytest tests/test_publication_upgrades.py tests/test_iris.py -k "not ExperienceStore" -v
 
 # Run full corrected E1–E8 & E10–E12 suite (regenerates RESULT/)
