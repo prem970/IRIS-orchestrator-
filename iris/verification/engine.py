@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -43,8 +44,78 @@ def extract_python_code(text: str) -> str:
     return text
 
 
-def deterministic_code_check(answer: str, unit_tests: str | None = None, timeout_s: float = 6.0) -> VerificationResult:
-    """Syntax-check extracted Python code and optionally execute unit tests safely."""
+def run_python(source: str, timeout_s: float = 6.0) -> subprocess.CompletedProcess:
+    """
+    Run model-generated code in a child process with a temporary working directory and
+    without API keys in its environment. This is NOT a security sandbox.
+    """
+    secret = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
+    env = {k: v for k, v in os.environ.items() if not secret.search(k)}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "candidate.py"
+        path.write_text(source, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(path)], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL,  # an inherited, dead stdin handle breaks the launch
+            timeout=timeout_s, cwd=tmp, env=env,
+        )
+
+
+def extract_example_tests(task: str) -> str | None:
+    """
+    Build visible tests from the examples written in the task itself
+    (doctest ">>>" lines, or "f(x) == y" / "=>" / "->" lines).
+    Only the task text is used: never the benchmark's hidden tests.
+    """
+    names = re.findall(r"^\s*def\s+(\w+)\s*\(", task, re.MULTILINE)
+    if not names:
+        return None
+    name = names[-1]  # the function to be completed is defined last
+    lines = task.splitlines()
+    asserts: list[str] = []
+
+    def _add(call: str, expected: str) -> None:
+        try:
+            node = ast.parse(call.strip(), mode="eval").body
+            if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == name):
+                return
+            # arguments must be literals: "f(abc) => 1" with no quotes is not runnable
+            for arg in [*node.args, *(k.value for k in node.keywords)]:
+                ast.literal_eval(arg)
+            value = ast.literal_eval(expected.strip().rstrip(".,"))
+        except (SyntaxError, ValueError):
+            return
+        asserts.append(f"assert _same({call.strip()}, {value!r})")
+
+    for i, line in enumerate(lines):
+        text = line.strip()
+        doctest = text.startswith(">>>")
+        if doctest:
+            text = text[3:].strip()
+        if not text.startswith(name + "("):
+            continue
+        m = re.match(r"^(.*\))\s*(?:==|=>|->|\u2192|\u279e)\s*(.+)$", text)
+        if m:
+            _add(m.group(1), m.group(2))
+        elif doctest and i + 1 < len(lines):
+            _add(text, lines[i + 1])
+
+    if not asserts:
+        return None
+    helper = (
+        "import math\n"
+        "def _same(a, b):\n"
+        "    if isinstance(b, float):\n"
+        "        return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)\n"
+        "    return a == b\n"
+    )
+    return helper + "\n".join(asserts)
+
+
+def deterministic_code_check(
+    answer: str, unit_tests: str | list[str] | None = None, timeout_s: float = 6.0
+) -> VerificationResult:
+    """Syntax-check extracted Python code and optionally execute visible tests."""
     code = extract_python_code(answer)
     try:
         ast.parse(code)
@@ -55,27 +126,11 @@ def deterministic_code_check(answer: str, unit_tests: str | None = None, timeout
             feedback=f"Python syntax error: {exc}",
             recovery_needed=True,
         )
+    if isinstance(unit_tests, list):
+        unit_tests = "\n".join(unit_tests)
     if unit_tests:
-        full_src = f"{code}\n\n{unit_tests}\nprint('IRIS_DET_PASS')\n"
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
-            tmp.write(full_src)
-            tmp_path = Path(tmp.name)
         try:
-            res = subprocess.run([sys.executable, str(tmp_path)], capture_output=True, text=True, timeout=timeout_s)
-            if res.returncode == 0 and "IRIS_DET_PASS" in res.stdout:
-                return VerificationResult(
-                    passed=True, confidence=1.0,
-                    strategy_used="deterministic_code_tests",
-                    feedback="All deterministic unit tests passed",
-                    recovery_needed=False,
-                )
-            err = (res.stderr or res.stdout)[:300]
-            return VerificationResult(
-                passed=False, confidence=1.0,
-                strategy_used="deterministic_code_tests",
-                feedback=f"Unit test failure: {err}",
-                recovery_needed=True,
-            )
+            res = run_python(f"{code}\n\n{unit_tests}\nprint('IRIS_DET_PASS')\n", timeout_s)
         except Exception as exc:
             return VerificationResult(
                 passed=False, confidence=0.0,
@@ -83,37 +138,43 @@ def deterministic_code_check(answer: str, unit_tests: str | None = None, timeout
                 feedback=f"Execution error: {exc}",
                 recovery_needed=True,
             )
-        finally:
-            tmp_path.unlink(missing_ok=True)
+        if res.returncode == 0 and "IRIS_DET_PASS" in res.stdout:
+            return VerificationResult(
+                passed=True, confidence=1.0,
+                strategy_used="deterministic_code_tests",
+                feedback="Visible tests passed",
+                recovery_needed=False,
+            )
+        return VerificationResult(
+            passed=False, confidence=1.0,
+            strategy_used="deterministic_code_tests",
+            feedback=f"Test failure: {(res.stderr or res.stdout)[-300:]}",
+            recovery_needed=True,
+        )
     return VerificationResult(
         passed=True, confidence=0.85,
         strategy_used="deterministic_code_ast",
-        feedback="Python code parsed cleanly (no unit tests provided)",
+        feedback="Python code parsed cleanly (no tests available)",
         recovery_needed=False,
     )
 
 
-def _extract_final_number(text: str) -> float | None:
-    m = re.search(r"FINAL[_\s]*ANSWER\s*[:=]\s*\$?(-?\d[\d,]*\.?\d*)", text, re.IGNORECASE)
-    if m:
-        try:
-            return float(m.group(1).replace(",", ""))
-        except ValueError:
-            pass
-    nums = re.findall(r"-?\d[\d,]*\.?\d*", text)
-    if not nums:
-        return None
-    try:
-        return float(nums[-1].replace(",", ""))
-    except ValueError:
-        return None
+def extract_final_number(text: str) -> float | None:
+    """The number the answer commits to: FINAL_ANSWER, \\boxed{}, '####', else the last number."""
+    num = r"(-?\d[\d,]*(?:\.\d+)?)"
+    for pattern in (rf"FINAL[_\s]*ANSWER\W{{0,8}}?{num}", rf"\\boxed\{{\s*\\?\$?{num}", rf"####\s*\$?{num}"):
+        found = re.findall(pattern, text, re.IGNORECASE)
+        if found:
+            return float(found[-1].replace(",", ""))
+    found = re.findall(num, text)
+    return float(found[-1].replace(",", "")) if found else None
 
 
 def deterministic_math_check(answer: str, expected: float | str, tol: float = 0.05) -> VerificationResult:
     """Exact numerical (with tolerance) or sympy symbolic verification."""
     try:
         exp_val = float(expected)
-        got = _extract_final_number(answer)
+        got = extract_final_number(answer)
         if got is not None and abs(got - exp_val) <= tol:
             return VerificationResult(
                 passed=True, confidence=1.0,
@@ -222,9 +283,7 @@ class VerificationEngine:
                 passed=False, confidence=0.0, strategy_used="none",
                 feedback="No strategy ran", recovery_needed=True,
             )
-        best_result.recovery_needed = (
-            not best_result.passed and best_result.confidence < self._policy.confidence_threshold
-        )
+        best_result.recovery_needed = not best_result.passed
         return best_result
 
     async def _apply_strategy(
@@ -254,7 +313,7 @@ class VerificationEngine:
             "Reply with: PASS or FAIL, confidence (0.0-1.0), brief reason."
         )
         try:
-            resp = await self._judge.complete(prompt, max_tokens=200)
+            resp = await self._judge.complete(prompt, max_tokens=1024)
             return self._parse_verdict(resp.content, "self_consistency")
         except Exception as exc:
             return VerificationResult(passed=False, confidence=0.0,
@@ -273,7 +332,7 @@ class VerificationEngine:
             "Reply: PASS or FAIL, confidence (0.0-1.0), key issues or confirmations."
         )
         try:
-            resp = await self._judge.complete(prompt, max_tokens=300)
+            resp = await self._judge.complete(prompt, max_tokens=1024)
             return self._parse_verdict(resp.content, "cross_agent")
         except Exception as exc:
             return VerificationResult(passed=False, confidence=0.0,
@@ -292,7 +351,7 @@ class VerificationEngine:
             "3. Quality score (0-10)\n4. Main strengths and weaknesses"
         )
         try:
-            resp = await self._judge.complete(prompt, max_tokens=400)
+            resp = await self._judge.complete(prompt, max_tokens=1024)
             return self._parse_verdict(resp.content, "llm_judge")
         except Exception as exc:
             return VerificationResult(passed=False, confidence=0.0,
@@ -302,9 +361,10 @@ class VerificationEngine:
 
     @staticmethod
     def _parse_verdict(text: str, strategy: str) -> VerificationResult:
-        passed = "PASS" in text.upper() and "FAIL" not in text.upper()
-        conf_match = re.search(r"\b(0?\.\d+|1\.0)\b", text)
-        confidence = float(conf_match.group()) if conf_match else 0.75
+        verdict = re.search(r"\b(PASS|FAIL)(?:ED|ES)?\b", text, re.IGNORECASE)
+        passed = bool(verdict) and verdict.group(1).upper() == "PASS"
+        conf_match = re.search(r"confidence\D{0,12}?(1(?:\.0+)?|0?\.\d+)", text, re.IGNORECASE)
+        confidence = float(conf_match.group(1)) if conf_match else 0.75
         return VerificationResult(
             passed=passed,
             confidence=confidence,

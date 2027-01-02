@@ -106,7 +106,7 @@ if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
         "iris.api.main:app",
-        host=os.getenv("IRIS_API_HOST", "0.0.0.0"),
+        host=os.getenv("IRIS_API_HOST", "127.0.0.1"),
         port=int(os.getenv("IRIS_API_PORT", "8000")),
         reload=True,
     )

@@ -1,4 +1,0 @@
-method,hypervolume,igd,front_size
-NSGA-II (IRIS),0.9362,0.0,101
-Weighted Scalarization,0.8019,0.0847,9
-Random Subset,0.8989,0.0348,12

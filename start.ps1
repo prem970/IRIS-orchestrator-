@@ -33,7 +33,11 @@ $apiProcess = Start-Process python -ArgumentList "-m", "iris.cli", "serve" -Work
 # Launch Dashboard in background window
 Write-Host "Launching Dashboard on http://localhost:3000..." -ForegroundColor Green
 $dashCwd = Join-Path $cwd "dashboard"
-$dashProcess = Start-Process npm -ArgumentList "run", "dev" -WorkingDirectory $dashCwd -PassThru
+if (Test-Path (Join-Path $dashCwd "package.json")) {
+    $dashProcess = Start-Process npm -ArgumentList "run", "dev" -WorkingDirectory $dashCwd -PassThru
+} else {
+    Write-Host "No dashboard code in this repository; only the API was started." -ForegroundColor Yellow
+}
 
 Write-Host ""
 Write-Host "IRIS is running!" -ForegroundColor Cyan

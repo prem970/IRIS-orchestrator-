@@ -41,6 +41,22 @@ class AgentResult:
     timestamp: float = field(default_factory=time.time)
 
 
+MAX_INPUT_CHARS = 2000
+
+MODE_INSTRUCTIONS = {
+    "plan": "Give a short plan (at most 5 lines) for solving the task. Do not solve it.",
+    "solve": (
+        "Solve the task. Be concise. Follow the task's output format exactly. "
+        "For code, reply with one ```python block. For math, end with FINAL_ANSWER: <number>."
+    ),
+    "review": (
+        "Check the current solution. If it is correct, reply with exactly APPROVE. "
+        "Otherwise reply with the complete corrected solution in the same output format."
+    ),
+    "synthesize": "Write the final answer from the current solution and notes. Be complete and concise.",
+}
+
+
 class BaseAgent(ABC):
     """Abstract IRIS agent."""
 
@@ -64,32 +80,54 @@ class BaseAgent(ABC):
     def capability(self) -> AgentCapability:
         """Declare this agent's capabilities."""
 
-    @abstractmethod
+    max_output_tokens: int = 4096
+
     async def execute(
         self,
         task: str,
         context: dict[str, Any],
         round_num: int = 0,
     ) -> AgentResult:
-        """Execute one round of work."""
+        """
+        One LLM call. context keys:
+          mode      plan | solve | review | synthesize
+          inputs    [(role, content)] delivered by the communication policy
+          solution  current candidate answer (review / revise / synthesize)
+          feedback  why the previous answer was rejected (revise)
+        """
+        t0 = time.time()
+        mode = context.get("mode", "solve")
+        content, tokens, success, error = "", 0, True, None
+        if self.llm:
+            try:
+                resp = await self.llm.complete(
+                    self.build_prompt(task, context),
+                    max_tokens=min(self.token_budget, self.max_output_tokens),
+                    temperature=0.2,
+                )
+                content, tokens = resp.content or "", resp.tokens_used
+                if not content.strip():
+                    success, error = False, "empty model response"
+            except Exception as exc:
+                error, success = str(exc), False
+        else:
+            content = f"[STUB] {self.role} ({mode}): {task[:80]}"
+        return AgentResult(
+            agent_id=self.agent_id, role=self.role, round_num=round_num,
+            content=content, tokens_used=tokens, latency_seconds=time.time() - t0,
+            success=success, error=error,
+        )
+
+    def build_prompt(self, task: str, context: dict[str, Any]) -> str:
+        mode = context.get("mode", "solve")
+        parts = [f"You are the {self.role} agent. {MODE_INSTRUCTIONS[mode]}", f"Task:\n{task}"]
+        for role, text in context.get("inputs", []):
+            parts.append(f"Notes from {role}:\n{text[:MAX_INPUT_CHARS]}")
+        if context.get("solution"):
+            parts.append(f"Current solution:\n{context['solution']}")
+        if context.get("feedback"):
+            parts.append(f"It was rejected because:\n{context['feedback'][:600]}")
+        return "\n\n".join(parts)
 
     def receive_message(self, message: "Message") -> None:
         self._message_history.append(message)
-
-    def get_system_prompt(self) -> str:
-        return (
-            f"You are a specialized {self.role} agent in the IRIS multi-agent system.\n"
-            f"{self.capability.description}\n"
-            "Be concise, accurate, and focused on your specific role.\n"
-            "Format your response clearly so other agents can use your output."
-        )
-
-    def _build_context_str(self, context: dict[str, Any]) -> str:
-        parts = []
-        if context.get("previous_results"):
-            parts.append("=== Previous Agent Outputs ===")
-            for res in context["previous_results"]:
-                parts.append(f"[{res['role']}]: {res['content'][:500]}")
-        if context.get("task_plan"):
-            parts.append(f"=== Task Plan ===\n{context['task_plan']}")
-        return "\n\n".join(parts)

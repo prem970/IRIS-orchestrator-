@@ -26,4 +26,4 @@ jobs:
           fi
       - name: Run unit test suite (fast core + publication upgrades)
         run: |
-          pytest tests/test_publication_upgrades.py tests/test_iris.py -k "not ExperienceStore" -v
+          pytest tests -k "not ExperienceStore" -v

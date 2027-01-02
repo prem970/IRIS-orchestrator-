@@ -95,7 +95,8 @@ class CommunicationController:
 
     def _is_redundant(self, message: Message) -> bool:
         """Simple redundancy check: exact content match in last 5 messages."""
-        recent = [m for m in self._messages[-5:] if m.sender_id == message.sender_id]
+        recent = [m for m in self._messages[-5:]
+                  if m.sender_id == message.sender_id and m.recipient_id == message.recipient_id]
         return any(m.content.strip() == message.content.strip() for m in recent)
 
     def get_messages(self, round_num: int | None = None) -> list[Message]:

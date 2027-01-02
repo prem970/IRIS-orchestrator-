@@ -1,9 +1,9 @@
 {
   "suite_version": "v3_no_artificial_bonus",
-  "git_commit": "12d6fc3",
+  "git_commit": "4a6cdc4",
   "python_version": "3.13.14",
   "os": "Windows-11-10.0.26300-SP0",
-  "timestamp": "2026-12-29T16:47:00+0530",
+  "timestamp": "2027-01-02T16:01:26+0530",
   "artificial_memory_bonus": 0.0,
   "benchmark": "iris_synthetic_v2",
   "splits": {
@@ -39,6 +39,6 @@
   },
   "e10a_spearman_rho": 0.5089,
   "e10a_quality_mae": 0.104,
-  "e9_live_rows": 44,
-  "runtime_s": 276.27
+  "e9_live_rows": 10,
+  "runtime_s": 281.07
 }

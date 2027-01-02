@@ -1,2 +1,2 @@
 family,system_a,system_b,metric,n_independent_tasks,n_seeds_aggregated,mean_a,mean_b,median_diff,iqr_diff,mean_diff,diff_ci95_low,diff_ci95_high,boot_ci95_low,boot_ci95_high,t_stat,t_pval,wilcoxon_stat,wilcoxon_pval,cohens_d,effect_magnitude,val_tuned_require_same,val_tuned_min_composite,p_holm,significant_005,practical_sig
-e12_transfer,"Gated_Memory(same=True,minC=0.72)",No_Memory,quality_score,80,5,0.9265,0.9187,0.0,0.0233,0.0078,-0.0015,0.0172,-0.0006,0.0174,1.6638,0.1001,1068.0,0.3069,0.186,negligible,True,0.72,0.3069,False,False
+e12_transfer,"Gated_Memory(same=True,minC=0.72)",No_Memory,quality_score,80,5,0.9265,0.9338,-0.0134,0.0211,-0.0073,-0.0206,0.0061,-0.0205,0.0059,-1.0863,0.2806,856.0,0.02368,-0.1215,negligible,True,0.72,0.02368,True,False

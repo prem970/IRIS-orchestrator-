@@ -327,22 +327,10 @@ class OrchestrationSimulator:
 
         comm_density = total_msgs / max(n_agents * rounds, 1)
 
-        # Framework-inspired simulated baseline overhead (NOT live framework execution)
-        ext_q_delta = 0.0
-        ext_cost_mult = 1.0
-        ext_msg_mult = 1.0
-        if "LangGraph" in variant:
-            ext_q_delta, ext_cost_mult, ext_msg_mult = -0.02, 1.12, 1.15
-        elif "AutoGen" in variant:
-            ext_q_delta, ext_cost_mult, ext_msg_mult = -0.03, 1.28, 1.55
-        elif "CrewAI" in variant:
-            ext_q_delta, ext_cost_mult, ext_msg_mult = -0.035, 1.22, 1.38
-
-        total_msgs = int(round(total_msgs * ext_msg_mult))
-        prompt_tok = int(round((base_prompt_tok * rounds + total_msgs * 80 + n_verif * 450) * ext_cost_mult))
-        comp_tok = int(round((base_comp_tok * rounds + total_msgs * 30 + n_verif * 200) * ext_cost_mult))
+        prompt_tok = int(base_prompt_tok * rounds + total_msgs * 80 + n_verif * 450)
+        comp_tok = int(base_comp_tok * rounds + total_msgs * 30 + n_verif * 200)
         total_tokens = prompt_tok + comp_tok
-        cost_usd = (base_cost * rounds + (total_msgs * 110 + n_verif * 650) * 0.0000025) * ext_cost_mult
+        cost_usd = base_cost * rounds + (total_msgs * 110 + n_verif * 650) * 0.0000025
         latency_s = base_lat * (0.7 + 0.42 * rounds) + 0.22 * total_msgs + 1.1 * n_verif
 
         verif_gain = 0.05 * min(n_verif, 3) * (0.55 + 0.45 * diff)
@@ -352,7 +340,7 @@ class OrchestrationSimulator:
 
         quality = float(np.clip(
             0.52 + team_gain + role_match + avg_tier_q + topo_q + verif_gain
-            + experience_quality_bonus + ext_q_delta - 0.42 * capacity_gap + noise,
+            + experience_quality_bonus - 0.42 * capacity_gap + noise,
             0.05, 0.99,
         ))
 

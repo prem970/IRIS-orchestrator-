@@ -33,9 +33,13 @@ class AgentGraph:
     def from_config(
         cls, config: TopologyConfig, agent_ids: list[str]
     ) -> "AgentGraph":
+        # Policy edges are written with role names; agent ids are "agent_<role>".
+        ids = set(agent_ids)
+        def _node(name: str) -> str:
+            return name if name in ids else f"agent_{name}"
         return cls(
             nodes=agent_ids,
-            edges=config.edges,
+            edges=[(_node(a), _node(b)) for a, b in config.edges],
             topology_type=config.topology_type,
             hub=config.hub_agent,
         )

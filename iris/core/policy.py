@@ -61,9 +61,11 @@ class PolicyConfig:
     use_verification: bool = True
     use_experience: bool = True
     stopping_mode: StoppingMode = StoppingMode.IRIS
+    execution_mode: str = "cascade"         # "cascade" (one agent, escalate on failure) | "team"
     comm_mode: CommunicationMode = CommunicationMode.IRIS
     objective_weights: ObjectiveWeights = field(default_factory=ObjectiveWeights)
     seed: int = 42
+    max_output_tokens: int | None = None    # overrides the per-agent output cap
 
 
 # ─── IRIS Policy ─────────────────────────────────────────────────────────────
@@ -120,7 +122,7 @@ class IRISPolicy:
             task_text=task_state.task_description,
             constraints=task_state.constraints,
         )
-        if task_state.task_type and task_state.task_type != "general" and features.task_type == "general":
+        if task_state.task_type and task_state.task_type != "general":
             features.task_type = task_state.task_type
 
         # 2. Retrieve similar past experiences (strictly leakage-safe)
@@ -269,6 +271,7 @@ class IRISPolicy:
             features, state, action.resource_allocation
         )
         action.stopping_policy.mode = sel.stopping_mode
+        action.resource_allocation.budget_fraction = sel.budget_fraction
 
         action.rationale = (
             f"Optimizer: {opt.mode} | Evaluated: {opt.n_evaluated} | "

@@ -125,7 +125,9 @@ class NVIDIAProvider(AbstractLLMProvider):
                         latency_seconds=time.time() - t0,
                     )
             except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
-                if attempt < max_retries:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                permanent = status is not None and 400 <= status < 500  # bad key, retired model
+                if attempt < max_retries and not permanent:
                     wait_time = (2 ** attempt) + random.uniform(1.0, 2.0)
                     logger.warning("NVIDIA NIM attempt %d failed (%s); retrying in %.1fs...", attempt + 1, exc, wait_time)
                     await asyncio.sleep(wait_time)
@@ -135,6 +137,8 @@ class NVIDIAProvider(AbstractLLMProvider):
             except Exception as exc:
                 logger.error("NVIDIA completion error: %s", exc)
                 raise
+
+        raise RuntimeError(f"NVIDIA NIM still rate limited after {max_retries + 1} attempts")
 
     async def close(self) -> None:
         await self._client.aclose()

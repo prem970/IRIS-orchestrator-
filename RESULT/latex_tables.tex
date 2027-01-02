@@ -2,35 +2,32 @@
 \begin{table}[htbp]\centering\caption{E1: Baselines ($n=48$ tasks, 5 seeds, zero artificial memory bonus).}
 \begin{tabular}{lccccccc}\hline Variant & Correctness & Quality & Tokens & Cost (\$) & Lat (s) & QCE & Composite \\\hline
 B0-Single-LLM & 0.233 & 0.561 & 1549 & 0.00287 & 3.5 & 81.4 & 0.7096 \\
-B1-Fixed-MAS & 0.779 & 0.802 & 13807 & 0.06426 & 15.4 & 12.1 & 0.7150 \\
-B2-Dynamic-Team & 0.779 & 0.802 & 13807 & 0.06426 & 15.4 & 12.1 & 0.7150 \\
-B3-Dynamic-Topology & 0.779 & 0.802 & 13807 & 0.06426 & 15.4 & 12.1 & 0.7206 \\
-B4-Comm-Aware & 0.779 & 0.802 & 7736 & 0.03504 & 10.8 & 22.2 & 0.7974 \\
-B5-Resource-Aware & 0.646 & 0.723 & 6436 & 0.03179 & 8.6 & 20.3 & 0.7488 \\
-B6-Verification-Aware & 0.779 & 0.802 & 7736 & 0.03504 & 10.8 & 22.2 & 0.7974 \\
-B7-Experience-Aware & 0.779 & 0.802 & 7736 & 0.03504 & 10.8 & 22.2 & 0.7974 \\
-B8-Full-IRIS & 0.921 & 0.912 & 14237 & 0.08924 & 13.6 & 10.3 & 0.7849 \\
-B9-LangGraph-Sim & 0.754 & 0.782 & 15587 & 0.07228 & 15.6 & 10.4 & 0.6992 \\
-B10-AutoGen-Sim & 0.733 & 0.772 & 18095 & 0.08331 & 16.0 & 8.8 & 0.6715 \\
-B11-CrewAI-Sim & 0.729 & 0.767 & 17113 & 0.07907 & 15.8 & 9.2 & 0.6802 \\
+B1-Fixed-MAS & 0.808 & 0.811 & 12940 & 0.05241 & 13.9 & 15.4 & 0.7394 \\
+B2-Dynamic-Team & 0.808 & 0.811 & 12940 & 0.05241 & 13.9 & 15.4 & 0.7394 \\
+B3-Dynamic-Topology & 0.808 & 0.811 & 12940 & 0.05241 & 13.9 & 15.4 & 0.7449 \\
+B4-Comm-Aware & 0.808 & 0.811 & 7241 & 0.02933 & 9.7 & 27.6 & 0.8146 \\
+B5-Resource-Aware & 0.692 & 0.742 & 6117 & 0.02652 & 7.8 & 26.1 & 0.7681 \\
+B6-Verification-Aware & 0.808 & 0.811 & 7241 & 0.02933 & 9.7 & 27.6 & 0.8146 \\
+B7-Experience-Aware & 0.808 & 0.811 & 7241 & 0.02933 & 9.7 & 27.6 & 0.8146 \\
+B8-Full-IRIS & 0.933 & 0.936 & 13757 & 0.08473 & 13.5 & 11.0 & 0.7971 \\
 \hline\end{tabular}\end{table}
 
 \begin{table}[htbp]\centering\caption{E2b: Multi-Seed LOO Ablation (Full IRIS $-$ LOO, $N=48$, 5 seeds).}
 \begin{tabular}{lcccc}\hline Variant & Correctness & Composite & $\Delta$ (Full$-$LOO) & Holm $p$ \\\hline
-Full-IRIS (ref) & 0.921 & 0.7849 & +0.0000 & 1.00e+00 \\
-LOO: -Dynamic-Team & 0.946 & 0.8001 & -0.0152 & 2.44e-01 \\
-LOO: -Dynamic-Topology & 0.900 & 0.7989 & -0.0140 & 2.31e-02 \\
-LOO: -Comm-Control & 0.883 & 0.7904 & -0.0055 & 2.44e-01 \\
-LOO: -Resource-Opt & 0.887 & 0.8079 & -0.0230 & 5.75e-04 \\
-LOO: -Verification & 0.863 & 0.7325 & +0.0524 & 5.66e-10 \\
-LOO: -Experience & 0.912 & 0.8093 & -0.0244 & 4.30e-05 \\
-LOO: -Adaptive-Stop & 0.887 & 0.7239 & +0.0610 & 8.51e-07 \\
-LOO: -MO-Optimizer & 0.779 & 0.7974 & -0.0125 & 2.44e-01 \\
+Full-IRIS (ref) & 0.933 & 0.7971 & +0.0000 & 1.00e+00 \\
+LOO: -Dynamic-Team & 0.975 & 0.8175 & -0.0203 & 1.81e-02 \\
+LOO: -Dynamic-Topology & 0.938 & 0.8098 & -0.0127 & 4.14e-02 \\
+LOO: -Comm-Control & 0.912 & 0.8002 & -0.0031 & 5.53e-01 \\
+LOO: -Resource-Opt & 0.900 & 0.8252 & -0.0281 & 4.33e-05 \\
+LOO: -Verification & 0.879 & 0.7395 & +0.0577 & 7.17e-11 \\
+LOO: -Experience & 0.946 & 0.8225 & -0.0254 & 4.94e-05 \\
+LOO: -Adaptive-Stop & 0.925 & 0.7322 & +0.0650 & 1.82e-07 \\
+LOO: -MO-Optimizer & 0.808 & 0.8146 & -0.0175 & 4.14e-02 \\
 \hline\end{tabular}\end{table}
 
 \begin{table}[htbp]\centering\caption{E4: Equal-Budget Distinct Optimizers (8 seeds, independent reference front).}
 \begin{tabular}{lcccc}\hline Method & HV-3D & HV-6D & IGD-3D & Time (s) \\\hline
-Discrete NSGA-II (IRIS) & 0.7470$\pm$0.0450 & 0.6257$\pm$0.0332 & 0.0518 & 0.10 \\
-Multi-Weight Greedy Scalarization & 0.7158$\pm$0.0440 & 0.6427$\pm$0.0434 & 0.0441 & 0.21 \\
-Independent Random Search & 0.7156$\pm$0.0384 & 0.6159$\pm$0.0338 & 0.0523 & 0.25 \\
+Discrete NSGA-II (IRIS) & 0.7470$\pm$0.0450 & 0.6257$\pm$0.0332 & 0.0518 & 0.11 \\
+Multi-Weight Greedy Scalarization & 0.7158$\pm$0.0440 & 0.6427$\pm$0.0434 & 0.0441 & 0.25 \\
+Independent Random Search & 0.7156$\pm$0.0384 & 0.6159$\pm$0.0338 & 0.0523 & 0.29 \\
 \hline\end{tabular}\end{table}

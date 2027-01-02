@@ -59,7 +59,8 @@ def _get_nvidia_config() -> tuple[str, str, str]:
     return api_key, base_url, model
 
 
-async def _run_langgraph_task(task: str, task_type: str, api_key: str, base_url: str, model: str) -> dict[str, Any]:
+async def _run_langgraph_task(task: str, task_type: str, api_key: str, base_url: str, model: str,
+                              max_tokens: int = 1536) -> dict[str, Any]:
     from typing import TypedDict
     from langchain_openai import ChatOpenAI
     from langgraph.graph import END, StateGraph
@@ -69,7 +70,7 @@ async def _run_langgraph_task(task: str, task_type: str, api_key: str, base_url:
         api_key=api_key,
         base_url=base_url,
         temperature=0.2,
-        max_tokens=1536,
+        max_tokens=max_tokens,
         timeout=120,
     )
 
@@ -126,7 +127,8 @@ async def _run_langgraph_task(task: str, task_type: str, api_key: str, base_url:
     }
 
 
-async def _run_autogen_task(task: str, task_type: str, api_key: str, base_url: str, model: str) -> dict[str, Any]:
+async def _run_autogen_task(task: str, task_type: str, api_key: str, base_url: str, model: str,
+                              max_tokens: int = 1536) -> dict[str, Any]:
     from autogen_agentchat.agents import AssistantAgent
     from autogen_agentchat.conditions import MaxMessageTermination
     from autogen_agentchat.teams import RoundRobinGroupChat
@@ -143,7 +145,7 @@ async def _run_autogen_task(task: str, task_type: str, api_key: str, base_url: s
             "family": "unknown",
             "structured_output": False,
         },
-        max_tokens=1536,
+        max_tokens=max_tokens,
         temperature=0.2,
         timeout=120,
     )
@@ -186,7 +188,8 @@ async def _run_autogen_task(task: str, task_type: str, api_key: str, base_url: s
         await client.close()
 
 
-async def _run_crewai_task(task: str, task_type: str, api_key: str, base_url: str, model: str) -> dict[str, Any]:
+async def _run_crewai_task(task: str, task_type: str, api_key: str, base_url: str, model: str,
+                              max_tokens: int = 1536) -> dict[str, Any]:
     from crewai import Agent, Crew, LLM, Process, Task
 
     def _sync() -> dict[str, Any]:
@@ -195,7 +198,7 @@ async def _run_crewai_task(task: str, task_type: str, api_key: str, base_url: st
             api_key=api_key,
             base_url=base_url,
             temperature=0.2,
-            max_tokens=1536,
+            max_tokens=max_tokens,
         )
         planner = Agent(
             role="Planner",

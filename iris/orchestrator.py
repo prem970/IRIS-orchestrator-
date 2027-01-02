@@ -1,14 +1,14 @@
 """
-IRIS — Main Orchestrator (Hardened Runtime)
-Coordinates: Policy -> Agent Team -> Communication -> Verification/Recovery -> Stopping -> Memory
+IRIS — Main Orchestrator
+Coordinates: Policy -> Agents (topology-ordered) -> Verification / Escalation -> Memory
 
-Corrections applied:
-  - End-to-end split/temporal leakage prevention (passes allowed_splits to policy)
-  - Shared versioned CostLedger covering agent, verification, and recovery calls
-  - Separate ground_truth_correct (via optional correctness_oracle) vs verification_passed
-  - Specialist recovery agent selection (no blind team[-1] assignment)
-  - Original & recovered answer preservation
-  - Safe awaited/barrier persistence with asyncio.Lock
+Execution modes (PolicyConfig.execution_mode):
+  cascade : one solver call first; the policy's team runs only if verification fails
+  team    : the policy's full team runs, then verification / retry
+
+Validity rule: nothing the runtime uses to verify, retry or choose an answer may come
+from the benchmark's ground truth. `correctness_oracle` is called once, on the final
+answer, for scoring only.
 """
 from __future__ import annotations
 
@@ -18,40 +18,211 @@ import time
 import uuid
 from typing import Any, Callable
 
+from iris.agents.base_agent import AgentResult, BaseAgent
+
 from iris.agents.selector import AgentSelector
 from iris.communication.controller import CommunicationController
 from iris.communication.message import Message
 from iris.core.cost_accounting import CostLedger
 from iris.core.objectives import MultiObjectiveScorer, TaskMetrics
-from iris.core.orchestration import ModelTier, TaskState
+from iris.core.orchestration import ModelTier, StoppingMode, TaskState
 from iris.core.policy import IRISPolicy, PolicyConfig
 from iris.core.task_encoder import TaskEncoder
 from iris.memory.reflection import ReflectionEngine
 from iris.memory.retriever import ExperienceRetriever
 from iris.memory.store import ExperienceStore
 from iris.memory.trace import OrchestrationTrace
+from iris.models.base import AbstractLLMProvider, LLMResponse
 from iris.models.router import ModelRouter
 from iris.stopping.controller import StoppingController
 from iris.topology.graph import AgentGraph
-from iris.verification.engine import VerificationEngine
+from iris.verification.engine import (
+    VerificationEngine,
+    VerificationResult,
+    deterministic_code_check,
+    extract_example_tests,
+    extract_final_number,
+)
 from iris.verification.recovery import RecoveryOrchestrator
 
 logger = logging.getLogger(__name__)
 
 
-def _select_recovery_agent(team: list[Any], task_type: str) -> Any:
-    """Choose the best specialist agent for recovery rather than blindly picking team[-1]."""
-    preferred_order = {
-        "code": ["coder", "verifier", "planner"],
-        "math": ["verifier", "critic", "planner"],
-        "research": ["researcher", "critic", "summarizer", "planner"],
-        "web": ["researcher", "verifier", "planner"],
-    }.get(task_type, ["critic", "verifier", "researcher", "planner"])
-    role_map = {a.role: a for a in team}
-    for role in preferred_order:
-        if role in role_map:
-            return role_map[role]
-    return team[0]
+class _MeteredLLM(AbstractLLMProvider):
+    """Records the real token usage of every call into the task's CostLedger."""
+
+    def __init__(self, inner: Any, ledger: CostLedger, category: str, actor: str, tier: ModelTier):
+        self._inner, self._ledger = inner, ledger
+        self.category, self._actor, self._tier = category, actor, tier
+
+    async def complete(self, prompt: str, max_tokens: int = 1024,
+                       temperature: float = 0.7, stop: list[str] | None = None) -> LLMResponse:
+        t0 = time.time()
+        resp = await self._inner.complete(prompt, max_tokens=max_tokens, temperature=temperature, stop=stop)
+        pt, ct = resp.prompt_tokens, resp.completion_tokens
+        if not pt and not ct:
+            pt = int(resp.tokens_used * 0.65)
+            ct = resp.tokens_used - pt
+        self._ledger.record(self.category, self._actor, self._tier, pt, ct,
+                            resp.cost_usd or None, latency_s=time.time() - t0)
+        return resp
+
+    def estimate_cost(self, prompt_tokens: int, completion_tokens: int) -> float:
+        return self._inner.estimate_cost(prompt_tokens, completion_tokens)
+
+    def model_name(self) -> str:
+        return self._inner.model_name()
+
+
+def _pick_solver(team: list[BaseAgent], task_type: str) -> BaseAgent:
+    """The agent that writes the answer."""
+    preferred = {
+        "code": ["coder", "planner"],
+        "math": ["researcher", "planner"],
+    }.get(task_type, ["researcher", "planner"])
+    by_role = {a.role: a for a in team}
+    return next((by_role[r] for r in preferred if r in by_role), team[0])
+
+
+def _is_solution(text: str, task_type: str) -> bool:
+    if task_type == "code":
+        return "```" in text or "def " in text
+    if task_type == "math":
+        return "FINAL_ANSWER" in text.upper().replace(" ", "_")
+    return len(text.strip()) > 40
+
+
+def _approves(text: str) -> bool:
+    return text.lstrip(" *#`>\n").upper().startswith("APPROVE")
+
+
+class _Run:
+    """State of one task: team, communication, call log."""
+
+    def __init__(self, task: str, task_type: str, team: list[BaseAgent],
+                 comm: CommunicationController, visible_tests: Any):
+        self.task, self.task_type, self.team, self.comm = task, task_type, team, comm
+        self.visible_tests = visible_tests
+        self.solver = _pick_solver(team, task_type)
+        self.results: list[AgentResult] = []
+        self.errors: list[str] = []
+        self.math_votes: list[tuple[float, str]] = []
+        self.passes = 0
+
+    async def call(self, agent: BaseAgent, context: dict[str, Any],
+                   category: str = "agent") -> str | None:
+        """Run one agent; returns None if the call failed."""
+        if isinstance(agent.llm, _MeteredLLM):
+            agent.llm.category = category
+        res = await agent.execute(self.task, context, self.passes)
+        if not res.success:
+            self.errors.append(f"{agent.role}: {res.error}")
+            logger.error("Agent %s failed: %s", agent.agent_id, res.error)
+            return None
+        self.results.append(res)
+        return res.content
+
+    async def deliver(self, outputs: list[tuple[BaseAgent, str]],
+                      recipient: BaseAgent) -> list[tuple[str, str]]:
+        """Earlier outputs that the topology + communication policy let `recipient` read."""
+        inputs = []
+        for sender, content in outputs:
+            msg = Message(
+                sender_id=sender.agent_id, sender_role=sender.role,
+                recipient_id=recipient.agent_id, recipient_role=recipient.role,
+                content=content, round_num=self.passes, relevance_score=0.8,
+            )
+            if await self.comm.send(msg):
+                recipient.receive_message(msg)
+                inputs.append((sender.role, content))
+        return inputs
+
+    async def team_pass(self, solution: str, feedback: str, category: str = "agent") -> tuple[str, bool]:
+        """advisors -> solver -> reviewers -> summarizer. Returns (solution, approved)."""
+        reviewers = [a for a in self.team if a.role in ("verifier", "critic") and a is not self.solver]
+        summarizer = next((a for a in self.team if a.role == "summarizer" and a is not self.solver), None)
+        advisors = [a for a in self.team if a is not self.solver and a not in reviewers and a is not summarizer]
+        outputs: list[tuple[BaseAgent, str]] = []
+
+        for agent in advisors:
+            note = await self.call(agent, {"mode": "plan", "inputs": await self.deliver(outputs, agent)}, category)
+            if note:
+                outputs.append((agent, note))
+
+        answer = await self.call(self.solver, {
+            "mode": "solve", "inputs": await self.deliver(outputs, self.solver),
+            "solution": solution if feedback else "", "feedback": feedback,
+        }, category)
+        if answer:
+            solution = answer
+            outputs.append((self.solver, answer))
+
+        verdicts: list[bool] = []
+        for agent in reviewers:
+            if not solution:
+                break
+            # the solver's output is already passed as `solution`
+            notes = [o for o in outputs if o[0] is not self.solver]
+            reply = await self.call(agent, {
+                "mode": "review", "inputs": await self.deliver(notes, agent), "solution": solution,
+            }, category)
+            if reply is None:
+                continue
+            verdicts.append(_approves(reply))
+            if not verdicts[-1]:
+                if _is_solution(reply, self.task_type) and not self._breaks_tests(solution, reply):
+                    solution = reply
+                outputs.append((agent, reply))
+
+        if summarizer and solution and self.task_type not in ("code", "math"):
+            final = await self.call(summarizer, {
+                "mode": "synthesize", "inputs": await self.deliver(
+                    [o for o in outputs if o[0] is not self.solver], summarizer),
+                "solution": solution,
+            }, category)
+            solution = final or solution
+
+        self.passes += 1
+        return solution, bool(verdicts) and all(verdicts)
+
+    def _breaks_tests(self, current: str, proposed: str) -> bool:
+        """True if a reviewer's rewrite fails visible tests that the current code passes."""
+        if self.task_type != "code" or not self.visible_tests:
+            return False
+        return (deterministic_code_check(current, self.visible_tests).passed
+                and not deterministic_code_check(proposed, self.visible_tests).passed)
+
+    async def check(self, answer: str, engine: VerificationEngine, enabled: bool) -> tuple[str, VerificationResult]:
+        """Verify without ground truth. May return a better-supported answer (math vote)."""
+        if not answer.strip():
+            return answer, VerificationResult(False, 0.0, "empty_check", "Empty or missing agent output", True)
+        if not enabled:
+            return answer, VerificationResult(True, 0.0, "none", "Verification disabled")
+
+        if self.task_type == "code" and self.visible_tests:
+            return answer, deterministic_code_check(answer, self.visible_tests)
+
+        if self.task_type == "math":
+            number = extract_final_number(answer)
+            if number is None:
+                return answer, VerificationResult(False, 0.0, "self_agreement", "No final number given", True)
+            if not self.math_votes:  # one independent second attempt
+                second = await self.call(self.solver, {"mode": "solve"}, "verification")
+                other = extract_final_number(second) if second else None
+                if other is not None:
+                    self.math_votes.append((other, second))
+            self.math_votes.append((number, answer))
+            support = [sum(abs(v - w) <= 1e-6 for w, _ in self.math_votes) for v, _ in self.math_votes]
+            best = max(range(len(support)), key=lambda i: (support[i], i))
+            agreed = support[best] >= 2
+            return self.math_votes[best][1], VerificationResult(
+                agreed, support[best] / len(self.math_votes), "self_agreement",
+                "Independent attempts agree" if agreed else
+                "Independent attempts disagree: " + ", ".join(f"{v:g}" for v, _ in self.math_votes),
+                not agreed,
+            )
+
+        return answer, await engine.verify(self.task, answer, task_type=self.task_type)
 
 
 class IRISOrchestrator:
@@ -86,7 +257,8 @@ class IRISOrchestrator:
             llm_provider=default_llm,
         )
         self._scorer = MultiObjectiveScorer()
-        self._reflection_engine = ReflectionEngine(llm=default_llm)
+        # Reflections are never fed back into a prompt, so no LLM tokens are spent on them.
+        self._reflection_engine = ReflectionEngine(llm=None)
         self._recovery = RecoveryOrchestrator()
 
     async def flush_persistence(self) -> None:
@@ -105,13 +277,15 @@ class IRISOrchestrator:
         allowed_splits: set[str] | None = None,
         persist_to_memory: bool | None = None,
         correctness_oracle: Callable[[str], bool] | None = None,
-        unit_tests: str | None = None,
-        expected_math: float | str | None = None,
+        unit_tests: str | list[str] | None = None,
         experiment_id: str = "",
         seed: int = 0,
     ) -> dict[str, Any]:
         """
         Execute a task through the full IRIS pipeline with strict leakage controls.
+
+        `unit_tests` are tests the solver is allowed to see (never a benchmark's hidden
+        tests). `correctness_oracle` only scores the final answer.
         """
         task_id = task_id or str(uuid.uuid4())
         constraints = constraints or {}
@@ -158,197 +332,85 @@ class IRISOrchestrator:
             tool_allocation=action.tool_allocation,
             token_budgets=action.resource_allocation.per_agent_budgets,
         )
+        for agent in team:
+            agent.llm = _MeteredLLM(agent.llm, ledger, "agent", agent.role,
+                                    action.model_allocation.get(agent.role))
+            agent.max_output_tokens = (self._policy_config.max_output_tokens
+                                       or max(2048, int(4096 * action.resource_allocation.budget_fraction)))
 
         graph = AgentGraph.from_config(action.topology, [a.agent_id for a in team])
         comm = CommunicationController(action.communication_policy, graph)
         stopper = StoppingController(action.stopping_policy, self._scorer)
 
-        results: list[dict[str, Any]] = []
-        prev_metrics: TaskMetrics | None = None
-        total_messages = 0
-        error_count = 0
+        visible_tests = None
+        if task_type == "code":
+            visible_tests = unit_tests or extract_example_tests(task)
+        run = _Run(task, task_type, team, comm, visible_tests)
 
-        for round_num in range(action.stopping_policy.max_rounds):
-            state.current_round = round_num
-            round_results = []
-            round_tokens = 0
-            await self._emit("round_started", {"task_id": task_id, "round": round_num})
+        policy_v = action.verification_policy
+        engine = VerificationEngine(policy_v, judge_llm=_MeteredLLM(
+            self._router.get_provider(ModelTier.STRONG), ledger, "verification", "judge", ModelTier.STRONG))
+        cascade = self._policy_config.execution_mode == "cascade"
 
-            context = {
-                "previous_results": results,
-                "task_plan": results[0]["content"] if results else "",
-            }
-            agent_results = await asyncio.gather(
-                *[agent.execute(task, context, round_num) for agent in team],
-                return_exceptions=True,
-            )
+        # ── First attempt ─────────────────────────────────────────────────────
+        await self._emit("round_started", {"task_id": task_id, "round": 0})
+        if cascade:
+            answer = await run.call(run.solver, {"mode": "solve"}) or ""
+            run.passes = 1
+        else:
+            answer, prev_metrics = "", None
+            for round_num in range(action.stopping_policy.max_rounds):
+                before = ledger.total_tokens
+                answer, approved = await run.team_pass(answer, "" if round_num == 0 else "A reviewer did not approve.")
+                metrics = TaskMetrics(task_id=task_id, success=bool(answer), total_tokens=ledger.total_tokens,
+                                      cost_usd=ledger.total_cost_usd, latency_seconds=time.time() - t_start,
+                                      agents_used=len(team), rounds=round_num + 1, variant=self._variant)
+                self._scorer.score(metrics)
+                if action.stopping_policy.mode != StoppingMode.FIXED:
+                    if approved or not any(a.role in ("verifier", "critic") and a is not run.solver for a in team):
+                        break
+                    if stopper.should_stop(round_num, metrics, prev_metrics, 0.0, ledger.total_tokens - before)[0]:
+                        break
+                prev_metrics = metrics
+        original_answer = answer
+        final_answer, verification = await run.check(answer, engine, policy_v.enabled)
 
-            for agent, result in zip(team, agent_results):
-                if isinstance(result, Exception):
-                    logger.error("Agent %s error: %s", agent.agent_id, result)
-                    state.errors.append(str(result))
-                    error_count += 1
-                    continue
-
-                tier = action.model_allocation.get(agent.role)
-                provider = self._router.get_provider(tier)
-                prompt_tok = int(result.tokens_used * 0.65)
-                comp_tok = int(result.tokens_used - prompt_tok)
-                prov_cost = None
-                if hasattr(provider, "estimate_cost"):
-                    try:
-                        c_val = float(provider.estimate_cost(prompt_tok, comp_tok))
-                        prov_cost = c_val if c_val > 0 else None
-                    except Exception:
-                        prov_cost = None
-                entry = ledger.record("agent", agent.role, tier, prompt_tok, comp_tok, prov_cost)
-                round_tokens += result.tokens_used
-
-                round_results.append({
-                    "role": result.role,
-                    "agent_id": result.agent_id,
-                    "content": result.content,
-                    "confidence": result.confidence,
-                    "tokens": result.tokens_used,
-                    "cost_usd": entry.cost_usd,
-                })
-
-                for other_agent in team:
-                    if other_agent.agent_id != agent.agent_id:
-                        msg = Message(
-                            sender_id=agent.agent_id,
-                            sender_role=agent.role,
-                            recipient_id=other_agent.agent_id,
-                            recipient_role=other_agent.role,
-                            content=result.content[:300],
-                            round_num=round_num,
-                            relevance_score=result.confidence,
-                        )
-                        if await comm.send(msg):
-                            total_messages += 1
-                            other_agent.receive_message(msg)
-
-            results.extend(round_results)
-            await self._emit("round_completed", {
-                "task_id": task_id, "round": round_num,
-                "agent_results": round_results, "tokens": round_tokens,
-            })
-
-            state.token_usage = ledger.total_tokens
-            state.elapsed_seconds = time.time() - t_start
-            comm_stats = comm.stats()
-
-            current_metrics = TaskMetrics(
-                task_id=task_id,
-                success=len(round_results) > 0,
-                total_tokens=ledger.total_tokens,
-                cost_usd=ledger.total_cost_usd,
-                latency_seconds=state.elapsed_seconds,
-                total_messages=total_messages,
-                communication_density=comm_stats["communication_density"],
-                agents_used=len(team),
-                rounds=round_num + 1,
-                error_count=error_count,
-                variant=self._variant,
-            )
-            self._scorer.score(current_metrics)
-
-            avg_confidence = (
-                sum(r["confidence"] for r in round_results) / max(len(round_results), 1)
-            )
-            stop, reason = stopper.should_stop(
-                round_num=round_num,
-                current_metrics=current_metrics,
-                prev_metrics=prev_metrics,
-                current_confidence=avg_confidence,
-                tokens_this_round=round_tokens,
-            )
-            prev_metrics = current_metrics
-            if stop:
-                await self._emit("stopping", {"task_id": task_id, "reason": reason, "round": round_num})
-                break
-
-        summarizer_results = [r for r in results if r["role"] == "summarizer"]
-        original_answer = (
-            summarizer_results[-1]["content"] if summarizer_results
-            else (results[-1]["content"] if results else "No output generated.")
-        )
-        final_answer = original_answer
-
-        # ── Verification & Specialist Recovery Loop ───────────────────────────
-        judge_llm = self._router.get_provider(ModelTier.STRONG)
-        verifier = VerificationEngine(action.verification_policy, judge_llm=judge_llm)
-        t_ver = time.time()
-        verification = await verifier.verify(
-            task,
-            final_answer,
-            task_type=task_type,
-            unit_tests=unit_tests,
-            expected_math=expected_math,
-            correctness_oracle=correctness_oracle,
-        )
-        if action.verification_policy.enabled and verification.strategy_used not in (
-            "deterministic_oracle", "deterministic_code_tests", "deterministic_code_ast",
-            "deterministic_math_numeric", "deterministic_math_sympy", "empty_check",
-        ):
-            est_v_tok = max(120, len(task.split()) * 2 + len(final_answer.split()) * 2)
-            ledger.record("verification", "verifier", ModelTier.STRONG, est_v_tok, 100, latency_s=time.time() - t_ver)
-
+        # ── Escalation / recovery ─────────────────────────────────────────────
         recovery_attempts = 0
         recovered = False
         recovery_agent_role = ""
         recovered_answer = ""
-
         while (
-            verification.recovery_needed
-            and action.verification_policy.enabled
-            and recovery_attempts < action.verification_policy.max_recovery_attempts
-            and team
+            not verification.passed
+            and policy_v.enabled
+            and recovery_attempts < policy_v.max_recovery_attempts
         ):
             correction = await self._recovery.attempt_recovery(
-                task=task,
-                failed_answer=final_answer,
-                verification_result=verification,
-                context={"previous_results": results},
-                attempt=recovery_attempts,
+                task=task, failed_answer=final_answer, verification_result=verification,
+                context={}, attempt=recovery_attempts,
             )
             recovery_attempts += 1
-            recovery_agent = _select_recovery_agent(team, task_type)
-            recovery_agent_role = recovery_agent.role
-            try:
-                t_rec = time.time()
-                rec_res = await recovery_agent.execute(
-                    f"{task}\n\n{correction}",
-                    {"previous_results": results},
-                    state.current_round + recovery_attempts,
-                )
-                r_tier = action.model_allocation.get(recovery_agent.role)
-                rp = int(rec_res.tokens_used * 0.65)
-                rc = int(rec_res.tokens_used - rp)
-                ledger.record("recovery", recovery_agent.role, r_tier, rp, rc, latency_s=time.time() - t_rec)
-                recovered_answer = rec_res.content
-                final_answer = rec_res.content
-                verification = await verifier.verify(
-                    task,
-                    final_answer,
-                    task_type=task_type,
-                    unit_tests=unit_tests,
-                    expected_math=expected_math,
-                    correctness_oracle=correctness_oracle,
-                )
-                if verification.passed:
-                    recovered = True
-                    break
-            except Exception as exc:
-                logger.warning("Recovery attempt %d failed: %s", recovery_attempts, exc)
-                error_count += 1
+            recovery_agent_role = run.solver.role
+            await self._emit("round_started", {"task_id": task_id, "round": run.passes})
+            candidate, _ = await run.team_pass(final_answer, correction, category="recovery")
+            if not candidate:
+                break
+            recovered_answer = candidate
+            final_answer, verification = await run.check(candidate, engine, policy_v.enabled)
+            recovered = verification.passed
 
-        # Separate ground-truth correctness from verifier approval
+        # Ground truth is consulted only here, after the answer is final.
         ground_truth_correct: bool | None = (
             bool(correctness_oracle(final_answer)) if correctness_oracle is not None else None
         )
         task_success = ground_truth_correct if ground_truth_correct is not None else verification.passed
         state.verification_passed = verification.passed
+        error_count = len(run.errors)
+        agents_ran = len({r.agent_id for r in run.results})
+        await self._emit("round_completed", {
+            "task_id": task_id, "round": run.passes - 1, "tokens": ledger.total_tokens,
+            "agent_results": [{"role": r.role, "content": r.content, "tokens": r.tokens_used} for r in run.results],
+        })
 
         total_latency = time.time() - t_start
         comm_stats = comm.stats()
@@ -365,9 +427,9 @@ class IRISOrchestrator:
             total_messages=comm_stats["total_messages"],
             redundant_messages=comm_stats["pruned_messages"],
             communication_density=comm_stats["communication_density"],
-            agents_used=len(team),
+            agents_used=agents_ran,
             agents_available=6,
-            rounds=state.current_round + 1,
+            rounds=run.passes,
             verification_passed=verification.passed,
             recovery_attempts=recovery_attempts,
             recovered=recovered,
@@ -468,6 +530,9 @@ class IRISOrchestrator:
             "retrieved_splits": list(self._policy.last_retrieved_splits),
             "decision_changed_by_memory": bool(self._policy.last_decision_changed_by_memory),
             "trace_id": trace.trace_id,
+            "escalated": recovery_attempts > 0,
+            "errors": list(run.errors),
+            "llm_calls": len(ledger.entries),
         }
 
     async def _emit(self, event: str, data: dict[str, Any]) -> None:

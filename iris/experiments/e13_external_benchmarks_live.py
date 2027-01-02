@@ -21,10 +21,9 @@ import asyncio
 import csv
 import json
 import random
-import re
 import subprocess
+import re
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -33,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from iris.verification.engine import extract_final_number, run_python
 from iris.core.orchestration import ModelTier, StoppingMode
 from iris.core.policy import PolicyConfig
 from iris.memory.store import ExperienceStore
@@ -47,31 +47,9 @@ def _extract_gsm8k_gold(answer_text: str) -> float:
     return float(m.group(1).replace(",", ""))
 
 
-def _extract_last_number(text: str) -> float | None:
-    m = re.search(r"FINAL[_\s]*ANSWER\s*[:=]\s*\$?(-?\d[\d,]*\.?\d*)", text, re.IGNORECASE)
-    if m:
-        try:
-            return float(m.group(1).replace(",", ""))
-        except ValueError:
-            pass
-    m_hash = re.search(r"####\s*\$?(-?\d[\d,]*\.?\d*)", text)
-    if m_hash:
-        try:
-            return float(m_hash.group(1).replace(",", ""))
-        except ValueError:
-            pass
-    nums = re.findall(r"-?\d[\d,]*\.?\d*", text)
-    if not nums:
-        return None
-    try:
-        return float(nums[-1].replace(",", ""))
-    except ValueError:
-        return None
-
-
 def _math_oracle(expected: float, tol: float = 0.01) -> Callable[[str], bool]:
     def _check(answer: str) -> bool:
-        val = _extract_last_number(answer)
+        val = extract_final_number(answer)
         return val is not None and abs(val - expected) <= tol
     return _check
 
@@ -98,22 +76,11 @@ def _humaneval_oracle(prompt: str, test_code: str, entry_point: str, timeout_s: 
             ]
             candidate = "\n".join(header_lines) + "\n\n" + code if header_lines else code
         full_src = f"{candidate}\n\n{test_code}\n\ncheck({entry_point})\nprint('ORACLE_PASS')\n"
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
-            tmp.write(full_src)
-            tmp_path = Path(tmp.name)
         try:
-            res = subprocess.run(
-                [sys.executable, str(tmp_path)],
-                capture_output=True, text=True, timeout=timeout_s,
-            )
-            return res.returncode == 0 and "ORACLE_PASS" in res.stdout
-        except Exception:
+            res = run_python(full_src, timeout_s)
+        except subprocess.TimeoutExpired:
             return False
-        finally:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+        return res.returncode == 0 and "ORACLE_PASS" in res.stdout
     return _check
 
 
@@ -137,8 +104,6 @@ def load_external_tasks(n_gsm8k: int = 10, n_humaneval: int = 10, seed: int = 42
                     f"{ex['question'].strip()}\n\n"
                     "Solve step by step and end with `FINAL_ANSWER: <number>`."
                 ),
-                "expected_math": gold,
-                "unit_tests": None,
                 "oracle": _math_oracle(gold, tol=0.01),
             })
 
@@ -150,8 +115,6 @@ def load_external_tasks(n_gsm8k: int = 10, n_humaneval: int = 10, seed: int = 42
             entry = ex["entry_point"]
             prompt_src = ex["prompt"]
             test_src = ex["test"]
-            # Provide unit test string for deterministic verification inside orchestrator
-            full_test_str = f"{test_src}\ncheck({entry})"
             tasks.append({
                 "task_id": ex["task_id"].replace("/", "_").lower(),
                 "benchmark": "humaneval",
@@ -162,8 +125,6 @@ def load_external_tasks(n_gsm8k: int = 10, n_humaneval: int = 10, seed: int = 42
                     "and any required imports.\n\n"
                     f"```python\n{prompt_src.rstrip()}\n```"
                 ),
-                "expected_math": None,
-                "unit_tests": [full_test_str],
                 "oracle": _humaneval_oracle(prompt_src, test_src, entry),
             })
 
@@ -242,8 +203,6 @@ async def run_external_benchmarks(
                 allowed_splits={"train"},
                 persist_to_memory=False,
                 correctness_oracle=item["oracle"],
-                unit_tests=item["unit_tests"],
-                expected_math=item["expected_math"],
             )
             m = res["metrics"]
             gt = bool(res["ground_truth_correct"])

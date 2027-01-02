@@ -230,39 +230,6 @@ def build_variant_configs(seed: int = 42) -> dict[str, dict[str, Any]]:
             ),
             "external_sim": False,
         },
-        "B9-LangGraph-Sim": {
-            "policy": PolicyConfig(
-                max_agents=4, joint_optimization=False,
-                optimization_mode="heuristic", retrieval_mode="none",
-                use_dynamic_topology=False, use_comm_control=False,
-                use_resource_optimization=False, use_verification=True,
-                use_experience=False, stopping_mode=StoppingMode.FIXED,
-                comm_mode=CommunicationMode.STATIC, seed=seed,
-            ),
-            "external_sim": True,
-        },
-        "B10-AutoGen-Sim": {
-            "policy": PolicyConfig(
-                max_agents=4, joint_optimization=False,
-                optimization_mode="heuristic", retrieval_mode="none",
-                use_dynamic_topology=False, use_comm_control=False,
-                use_resource_optimization=False, use_verification=True,
-                use_experience=False, stopping_mode=StoppingMode.FIXED,
-                comm_mode=CommunicationMode.FULL, seed=seed,
-            ),
-            "external_sim": True,
-        },
-        "B11-CrewAI-Sim": {
-            "policy": PolicyConfig(
-                max_agents=4, joint_optimization=False,
-                optimization_mode="heuristic", retrieval_mode="none",
-                use_dynamic_topology=True, use_comm_control=False,
-                use_resource_optimization=False, use_verification=True,
-                use_experience=False, stopping_mode=StoppingMode.FIXED,
-                comm_mode=CommunicationMode.STATIC, seed=seed,
-            ),
-            "external_sim": True,
-        },
     }
 
 
@@ -324,11 +291,7 @@ async def seed_train_memory(
 def _load_real_live_e9_rows() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Load ONLY real saved live executions from RESULT/live*/ — never fabricate."""
     sources = [
-        ("gemini_sim_val_run1", ROOT / "RESULT/live/e9_live_validation.json", "google", "gemini-3.5-flash-lite"),
-        ("gemini_sim_val_run2", ROOT / "RESULT/live/run2/e9_live_validation.json", "google", "gemini-3.5-flash-lite"),
-        ("gemini_oracle_v1", ROOT / "RESULT/live/e9_ground_truth_oracle.json", "google", "gemini-3.5-flash-lite"),
-        ("nvidia_oracle_v1", ROOT / "RESULT/live_nvidia/e9_ground_truth_oracle.json", "nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
-        ("nvidia_oracle_v2", ROOT / "RESULT/live_nvidia_v2/e9_ground_truth_oracle.json", "nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+        ("nvidia_oracle", ROOT / "RESULT/live_nvidia/e9_ground_truth_oracle.json", "nvidia", ""),
     ]
     e9_rows: list[dict[str, Any]] = []
     e10b_rows: list[dict[str, Any]] = []
@@ -336,6 +299,7 @@ def _load_real_live_e9_rows() -> tuple[list[dict[str, Any]], list[dict[str, Any]
         if not path.exists():
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
+        model = model or data.get("model", "")
         for r in data.get("rows", []):
             e9_rows.append({
                 "run_id": run_id,
@@ -394,8 +358,8 @@ async def run_all() -> None:
     normalizer = ObjectiveNormalizer.fit_from_traces(train_traces, split_label="train")
     print(f"[Suite v3] ZERO artificial memory bonuses enabled. Train normalizer: {normalizer.to_dict()}")
 
-    # ── E1 & E2a: Baselines (B0–B11) — ZERO memory bonus ──────────────────────
-    print("[E1/E2a] Running B0–B11 (48 tasks × 5 seeds, zero memory bonuses)...")
+    # ── E1 & E2a: Baselines (B0–B8) — ZERO memory bonus ──────────────────────
+    print("[E1/E2a] Running B0–B8 (48 tasks × 5 seeds, zero memory bonuses)...")
     variant_cfgs = build_variant_configs(seed=42)
     e1_rows, e1_raw, instr_rows, verifier_e11 = [], [], [], []
     task_comp_map: dict[str, dict[str, list[float]]] = {}
@@ -494,9 +458,7 @@ async def run_all() -> None:
     # Append REAL live verifier rows (strictly separated from simulation!)
     e9_rows, e10b_rows = _load_real_live_e9_rows()
     for run_id, src_label in [
-        ("gemini_oracle_v1", "live_gemini_oracle"),
-        ("nvidia_oracle_v1", "live_nvidia_oracle_v1"),
-        ("nvidia_oracle_v2", "live_nvidia_oracle_v2"),
+        ("nvidia_oracle", "live_nvidia_oracle"),
     ]:
         sub = [r for r in e9_rows if r["run_id"] == run_id and r["gt_correct"] != "" and r["verif_passed"] != ""]
         if not sub:
@@ -744,7 +706,7 @@ async def run_all() -> None:
             })
     save_csv(DATA_DIR / "e5_scalability.csv", e5_rows)
 
-    e6_variants = ["B1-Fixed-MAS", "B6-Verification-Aware", "B8-Full-IRIS", "B10-AutoGen-Sim"]
+    e6_variants = ["B1-Fixed-MAS", "B6-Verification-Aware", "B8-Full-IRIS"]
     e6_rows, e7_rows = [], []
     for vname in e6_variants:
         vcfg = variant_cfgs[vname]
@@ -916,7 +878,7 @@ def _generate_figures(e1_rows, stat_rows, loo_rows, e3_rows, pareto_dump, conv_r
     ax.set_title("E1: Task Correctness (v3 Zero Memory Bonus, n=48 × 5 Seeds, 95% CI)")
     for b, v, hi in zip(bars, vals, yhi):
         ax.text(b.get_x() + b.get_width() / 2, v + hi + 1.5, f"{v:.1f}%", ha="center", va="bottom", fontsize=7)
-    ax.legend(handles=[Patch(color=PALETTE["iris"], label="IRIS Ablations (B0–B7)"), Patch(color=PALETTE["accent"], label="Full IRIS (B8)"), Patch(color=PALETTE["ext"], label="Framework-Inspired (*-Sim)")], loc="lower right")
+    ax.legend(handles=[Patch(color=PALETTE["iris"], label="IRIS Ablations (B0–B7)"), Patch(color=PALETTE["accent"], label="Full IRIS (B8)")], loc="lower right")
     fig.savefig(FIG_DIR / "fig01_baseline_success_rate.png"); plt.close(fig)
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.8))
@@ -1000,7 +962,7 @@ def _generate_figures(e1_rows, stat_rows, loo_rows, e3_rows, pareto_dump, conv_r
     ax.set_xlabel("Agents"); ax.set_ylabel("Messages/Task"); ax.set_title("E5: Communication Overhead (Simulated)"); ax.legend(); fig.savefig(FIG_DIR / "fig08_communication_overhead_topology.png"); plt.close(fig)
 
     ftypes = ["tool_failure", "malformed_response", "agent_failure", "interrupted_execution"]
-    vnames = ["B1-Fixed-MAS", "B6-Verification-Aware", "B8-Full-IRIS", "B10-AutoGen-Sim"]
+    vnames = ["B1-Fixed-MAS", "B6-Verification-Aware", "B8-Full-IRIS"]
     vcols = [PALETTE["neutral"], PALETTE["iris"], PALETTE["accent"], PALETTE["ext"]]
     fig, ax = plt.subplots(figsize=(10.5, 4.8)); x = np.arange(len(ftypes)); w = 0.2
     for i, (vn, vc) in enumerate(zip(vnames, vcols)):
@@ -1085,7 +1047,10 @@ def _write_latex_tables(e1_rows, stat_rows, loo_rows, e3_rows, e4_summary, e11_r
 
 def _write_report(manifest, e1_rows, stat_rows, loo_rows, e3_rows, e4_summary, e5_rows, e6_rows, e7_rows, e8_rows, e10b_rows, e11_rows, e12_rows, sens_rows) -> None:
     md = [
-        "# IRIS — Corrected Experimental Report (Suite v3: Zero Artificial Memory Bonuses)",
+        "# IRIS — Simulator Experiment Report",
+        "",
+        "**E1–E8 and E12 below come from a hand-written simulator, not from a language model.** "
+        "Live model results are in `LIVE_RESULTS.md`.",
         "",
         f"- **Git Commit:** `{manifest['git_commit']}` | **Suite:** `{manifest['suite_version']}`",
         "- **Artificial Memory Bonus:** **`0.0`** (completely removed from E1, E2a, E2b, E3, E6, E8, E10A, E12)",
@@ -1129,7 +1094,6 @@ def _write_report(manifest, e1_rows, stat_rows, loo_rows, e3_rows, e4_summary, e
         md.append(f"| {r['task_type']} | {r['n_tasks']} | {r['improved']} | {r['unchanged']} | {r['negative_transfer']} | {r['mean_quality_delta']:+.4f} | {r['mean_cost_delta_usd']:+.6f} |")
 
     (RESULT_DIR / "REPORT.md").write_text("\n".join(md), encoding="utf-8")
-    (RESULT_DIR / "CORRECTED_EXPERIMENTAL_REPORT.md").write_text("\n".join(md), encoding="utf-8")
 
 
 if __name__ == "__main__":

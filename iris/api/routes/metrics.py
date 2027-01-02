@@ -60,7 +60,8 @@ async def get_result_file(filename: str):
     """Read a specific result file."""
     import json
     from pathlib import Path
-    path = Path("./results") / filename
-    if not path.exists() or ".." in filename:
+    root = Path("./results").resolve()
+    path = (root / filename).resolve()
+    if path.parent != root or path.suffix != ".json" or not path.is_file():
         return {"error": "not found"}
     return json.loads(path.read_text(encoding="utf-8"))

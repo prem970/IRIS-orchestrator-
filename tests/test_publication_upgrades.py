@@ -229,22 +229,12 @@ async def test_orchestrator_runtime_uses_deterministic_verification():
         policy_config=PolicyConfig(max_agents=1, min_agents=1, joint_optimization=False, optimization_mode="heuristic", use_experience=False),
         await_persistence=True,
     )
+    # The gold answer can no longer be handed to the runtime: it only scores.
     res_ok = await orch.run(
-        task="Compute 6 * 7",
-        task_type="math",
-        expected_math=42.0,
-        split="test",
-        persist_to_memory=False,
+        task="Compute 6 * 7", task_type="math", split="test", persist_to_memory=False,
+        correctness_oracle=lambda a: "42" in a,
     )
-    assert res_ok["verification"]["strategy"] == "deterministic_math_numeric"
-    assert res_ok["verification"]["passed"] is True
-
-    res_fail = await orch.run(
-        task="Compute 6 * 8",
-        task_type="math",
-        expected_math=48.0,
-        split="test",
-        persist_to_memory=False,
-    )
-    assert res_fail["verification"]["strategy"] == "deterministic_math_numeric"
-    assert res_fail["verification"]["passed"] is False
+    assert res_ok["verification"]["strategy"] == "self_agreement"
+    assert res_ok["ground_truth_correct"] is True
+    with pytest.raises(TypeError):
+        await orch.run(task="Compute 6 * 7", task_type="math", expected_math=42.0)

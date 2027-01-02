@@ -109,6 +109,7 @@ class ResourceAllocation:
     per_agent_budgets: dict[str, int] = field(default_factory=dict)
     max_latency_seconds: float = 120.0
     cost_limit_usd: float = 1.0
+    budget_fraction: float = 1.0   # scales each agent's output-token cap
 
 
 @dataclass

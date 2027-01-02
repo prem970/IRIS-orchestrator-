@@ -19,9 +19,7 @@ import asyncio
 import csv
 import json
 import re
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -30,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from iris.verification.engine import extract_final_number, run_python
 from iris.core.orchestration import StoppingMode
 from iris.core.policy import PolicyConfig
 from iris.memory.store import ExperienceStore
@@ -37,30 +36,10 @@ from iris.models.router import ModelRouter
 from iris.orchestrator import IRISOrchestrator
 
 
-def _extract_last_number(text: str) -> float | None:
-    # Prefer explicit "FINAL_ANSWER: <num>" if present
-    m = re.search(r"FINAL[_\s]*ANSWER\s*[:=]\s*\$?(-?\d[\d,]*\.?\d*)", text, re.IGNORECASE)
-    if m:
-        try:
-            return float(m.group(1).replace(",", ""))
-        except ValueError:
-            pass
-    nums = re.findall(r"-?\d[\d,]*\.?\d*", text)
-    if not nums:
-        return None
-    try:
-        return float(nums[-1].replace(",", ""))
-    except ValueError:
-        return None
-
-
-def _math_oracle(expected: float, tol: float = 0.05) -> Callable[[str], bool]:
+def _math_oracle(expected: float, tol: float = 0.01) -> Callable[[str], bool]:
     def _check(answer: str) -> bool:
-        val = _extract_last_number(answer)
-        if val is not None and abs(val - expected) <= tol:
-            return True
-        # Fallback: check if formatted expected value appears explicitly in answer
-        return bool(re.search(rf"\b{re.escape(str(int(expected) if expected == int(expected) else round(expected, 2)))}\b", answer.replace(",", "")))
+        val = extract_final_number(answer)
+        return val is not None and abs(val - expected) <= tol
     return _check
 
 
@@ -77,22 +56,11 @@ def _code_oracle(test_code: str, timeout_s: float = 6.0) -> Callable[[str], bool
     def _check(answer: str) -> bool:
         code = _extract_python_code(answer)
         full_src = f"{code}\n\n{test_code}\nprint('ORACLE_PASS')\n"
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
-            tmp.write(full_src)
-            tmp_path = Path(tmp.name)
         try:
-            res = subprocess.run(
-                [sys.executable, str(tmp_path)],
-                capture_output=True, text=True, timeout=timeout_s,
-            )
+            res = run_python(full_src, timeout_s)
             return res.returncode == 0 and "ORACLE_PASS" in res.stdout
         except Exception:
             return False
-        finally:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
     return _check
 
 
